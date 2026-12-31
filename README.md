@@ -35,7 +35,11 @@ npm run build
    - **Framework preset**: `Vue`（或 `Vite`）
    - **Build command**: `npm run build`
    - **Build output directory**: `dist`
-   - **Node version**（环境变量）: `NODE_VERSION = 20`（或更高）
+   - **Environment variables（环境变量）**：
+     - `NODE_VERSION = 20`（或更高）
+     - `VITE_UMAMI_SCRIPT_URL`（可选）：你的 Umami 脚本地址，例如 `https://xxx/script.js`
+     - `VITE_UMAMI_WEBSITE_ID`（可选）：你的 Umami `data-website-id`
+     - `VITE_UMAMI_DOMAINS`（可选）：允许上报的域名，逗号分隔（对应 `data-domains`）
 
 ### 方式二：Wrangler CLI 直接上传
 ```bash
