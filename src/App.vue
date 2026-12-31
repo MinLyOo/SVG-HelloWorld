@@ -122,44 +122,44 @@ onBeforeUnmount(() => {
 
           <svg
             class="rotate-icon"
-            viewBox="0 0 64 64"
+            viewBox="0 0 80 80"
             fill="none"
             aria-hidden="true"
           >
-            <!-- Animated phone rotating from portrait to landscape -->
+            <!-- Animated phone rotating counter-clockwise (to the left) from portrait to landscape -->
             <g class="phone-body">
               <rect
-                x="20"
-                y="10"
-                width="24"
-                height="44"
-                rx="4.5"
+                x="30"
+                y="21"
+                width="20"
+                height="38"
+                rx="4"
                 stroke="#2c3a52"
                 stroke-width="2.4"
                 fill="#ffffff"
               />
               <line
-                x1="28"
-                y1="15"
-                x2="36"
-                y2="15"
+                x1="36.5"
+                y1="25.5"
+                x2="43.5"
+                y2="25.5"
                 stroke="#8a99b2"
                 stroke-width="1.8"
                 stroke-linecap="round"
               />
-              <circle cx="32" cy="48.5" r="1.6" fill="#8a99b2" />
+              <circle cx="40" cy="54" r="1.5" fill="#8a99b2" />
             </g>
-            <!-- Curved rotation arrow -->
+            <!-- Counter-clockwise rotation arrow offset cleanly outside the phone sweep radius -->
             <path
-              d="M 49 20 A 21 21 0 0 1 51 40"
+              d="M 43 10.5 A 29.5 29.5 0 0 0 11.5 32.5"
               stroke="#5c82c4"
-              stroke-width="2.2"
+              stroke-width="2.4"
               stroke-linecap="round"
             />
             <polyline
-              points="46.5,36.5 51,40.5 54.5,35.5"
+              points="7.8,28 11.5,33.2 16.4,29.6"
               stroke="#5c82c4"
-              stroke-width="2.2"
+              stroke-width="2.4"
               stroke-linecap="round"
               stroke-linejoin="round"
             />
@@ -214,9 +214,9 @@ onBeforeUnmount(() => {
 }
 
 .rotate-icon {
-  width: 72px;
-  height: 72px;
-  margin-bottom: 18px;
+  width: 84px;
+  height: 84px;
+  margin-bottom: 16px;
 }
 
 .phone-body {
@@ -269,7 +269,7 @@ onBeforeUnmount(() => {
   }
   48%,
   72% {
-    transform: rotate(90deg);
+    transform: rotate(-90deg);
   }
   92%,
   100% {
