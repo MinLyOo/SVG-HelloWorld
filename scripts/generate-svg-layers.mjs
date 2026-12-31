@@ -17,23 +17,23 @@ const SCRATCH_DIR =
 fs.mkdirSync(OUT_DIR, { recursive: true })
 fs.mkdirSync(SCRATCH_DIR, { recursive: true })
 
-const W = 1280
-const H = 720
+const W = 1600
+const H = 900
 
-function dilateMask(src, passes) {
+function dilateMask(src, w, h, passes) {
   let cur = new Uint8Array(src)
   for (let pass = 0; pass < passes; pass++) {
     const next = new Uint8Array(cur)
-    for (let y = 1; y < H - 1; y++) {
-      for (let x = 1; x < W - 1; x++) {
-        if (cur[y * W + x]) continue
+    for (let y = 1; y < h - 1; y++) {
+      for (let x = 1; x < w - 1; x++) {
+        if (cur[y * w + x]) continue
         if (
-          cur[y * W + (x - 1)] ||
-          cur[y * W + (x + 1)] ||
-          cur[(y - 1) * W + x] ||
-          cur[(y + 1) * W + x]
+          cur[y * w + (x - 1)] ||
+          cur[y * w + (x + 1)] ||
+          cur[(y - 1) * w + x] ||
+          cur[(y + 1) * w + x]
         ) {
-          next[y * W + x] = 1
+          next[y * w + x] = 1
         }
       }
     }
@@ -42,7 +42,7 @@ function dilateMask(src, passes) {
   return cur
 }
 
-// Step 1: Load & resize original image, detect & cleanly inpaint the white text
+// Step 1: Load original 2169x1220 image at 1600x900 and seamlessly inpaint the white text
 async function prepareCleanImage() {
   const { data } = await sharp(SRC_IMAGE)
     .resize(W, H, { kernel: 'lanczos3' })
@@ -54,10 +54,9 @@ async function prepareCleanImage() {
   const buf = Buffer.from(data)
   const mask = new Uint8Array(W * H)
 
-  // Tight bounding boxes for the two text lines in 1280x720 coordinates
   const boxes = [
-    { name: 'title', x0: 300, x1: 982, y0: 274, y1: 406, lumThresh: 205, satMax: 44 },
-    { name: 'subtitle', x0: 388, x1: 892, y0: 412, y1: 462, lumThresh: 202, satMax: 46 },
+    { name: 'title', x0: 375, x1: 1228, y0: 342, y1: 508, lumThresh: 205, satMax: 44 },
+    { name: 'subtitle', x0: 485, x1: 1115, y0: 515, y1: 578, lumThresh: 202, satMax: 46 },
   ]
 
   for (const b of boxes) {
@@ -77,10 +76,8 @@ async function prepareCleanImage() {
     }
   }
 
-  // Dilate by 4px to completely swallow white anti-aliased halos & tiny counter remnants
-  const dilated = dilateMask(mask, 4)
+  const dilated = dilateMask(mask, W, H, 5)
 
-  // Horizontal-first clean inpainting (strictly reading ONLY unmasked pixels!)
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
       if (!dilated[y * W + x]) continue
@@ -115,7 +112,6 @@ async function prepareCleanImage() {
     }
   }
 
-  // Smooth masked regions with 8 diffusion passes for seamless mountain/city continuity
   const tmp = Buffer.from(buf)
   for (let iter = 0; iter < 8; iter++) {
     for (let y = 1; y < H - 1; y++) {
@@ -142,22 +138,22 @@ async function prepareCleanImage() {
     .png()
     .toBuffer()
 
-  await fs.promises.writeFile(path.join(SCRATCH_DIR, 'clean_kyoto.png'), cleanPng)
   return { cleanPng }
 }
 
-// Step 2: Generate crisp anime black-ink line-art edge map for Stage 1 (黑线白描)
+// Step 2: Generate ultra-crisp anime black-ink edge map (capturing faint back mountains & scattered clouds!)
 async function buildSketchEdgePng(cleanPng) {
   const { data } = await sharp(cleanPng)
     .grayscale()
-    .blur(0.8)
+    .blur(0.65)
     .raw()
     .toBuffer({ resolveWithObject: true })
 
   const edges = Buffer.alloc(W * H * 3, 255)
 
   for (let y = 1; y < H - 1; y++) {
-    const thresh = y < 170 ? 11 : y < 290 ? 17 : 23
+    // Upper sky / scattered clouds: 9.5; Back & main mountains: 7.5 (captures faint distant peaks & spires); City & trees: 21
+    const thresh = y < 210 ? 9.5 : y < 370 ? 7.5 : 21
 
     for (let x = 1; x < W - 1; x++) {
       const tl = data[(y - 1) * W + (x - 1)]
@@ -182,12 +178,34 @@ async function buildSketchEdgePng(cleanPng) {
     }
   }
 
-  const edgePng = await sharp(edges, { raw: { width: W, height: H, channels: 3 } })
-    .png()
-    .toBuffer()
+  return sharp(edges, { raw: { width: W, height: H, channels: 3 } }).png().toBuffer()
+}
 
-  await fs.promises.writeFile(path.join(SCRATCH_DIR, 'sketch_edges.png'), edgePng)
-  return edgePng
+function parsePathBounds(d, tx, ty) {
+  let minX = Infinity
+  let maxX = -Infinity
+  let minY = Infinity
+  let maxY = -Infinity
+  const nums = d.match(/-?\d+(?:\.\d+)?/g)
+  if (!nums || nums.length < 2) {
+    return { minX: tx, maxX: tx, minY: ty, maxY: ty, cx: tx, cy: ty }
+  }
+  for (let i = 0; i + 1 < nums.length; i += 2) {
+    const x = parseFloat(nums[i]) + tx
+    const y = parseFloat(nums[i + 1]) + ty
+    if (x < minX) minX = x
+    if (x > maxX) maxX = x
+    if (y < minY) minY = y
+    if (y > maxY) maxY = y
+  }
+  return {
+    minX,
+    maxX,
+    minY,
+    maxY,
+    cx: (minX + maxX) * 0.5,
+    cy: (minY + maxY) * 0.5,
+  }
 }
 
 function extractPaths(svgText, srcW, srcH) {
@@ -206,21 +224,26 @@ function extractPaths(svgText, srcW, srcH) {
     const tx = transMatch ? parseFloat(transMatch[1]) : 0
     const ty = transMatch ? parseFloat(transMatch[2]) : 0
 
-    const mCoord = d.match(/M\s*(-?\d+(?:\.\d+)?)[,\s]+(-?\d+(?:\.\d+)?)/)
-    const ax = (mCoord ? parseFloat(mCoord[1]) : 0) + tx
-    const ay = (mCoord ? parseFloat(mCoord[2]) : 0) + ty
-
-    const ny = Math.max(0, Math.min(1, ay / srcH))
-    const nx = Math.max(0, Math.min(1, ax / srcW))
+    const bounds = parsePathBounds(d, tx, ty)
+    const ny = Math.max(0, Math.min(1, bounds.cy / srcH))
+    const nx = Math.max(0, Math.min(1, bounds.cx / srcW))
 
     paths.push({ d, fill, tx, ty, nx, ny })
   }
   return paths
 }
 
-// Group paths into 5 depth bands (Sky -> Mountains -> City -> Mid Trees -> Foreground)
-function buildGroupedSvg(paths, srcW, srcH, mode) {
-  const bands = [[], [], [], [], []]
+// Build non-overlapping Cutout SVG grouped cleanly into 5 depth bands + 4 horizontal waves!
+// Because Hierarchical.Cutout generates disjoint shapes (NO full-canvas background rectangle!),
+// every band & wave reveals ONLY its own region — zero full-screen pale-blue wipe!
+function buildCutoutGroupedSvg(paths, srcW, srcH, mode) {
+  // 5 depth bands:
+  // 0: Sky & scattered upper-left clouds (ny < 0.23)
+  // 1: Faint back mountains & main Higashiyama mountains (0.23 <= ny < 0.41)
+  // 2: Kyoto cityscape & Kyoto Tower (0.41 <= ny < 0.69)
+  // 3: Midground lush tree belt (0.69 <= ny < 0.81)
+  // 4: Foreground neighborhood roofs, apartment & sunlit trees (ny >= 0.81)
+  const bands = Array.from({ length: 5 }, () => [[], [], [], []]) // 5 bands x 4 horizontal waves
 
   for (const p of paths) {
     if (mode === 'sketch') {
@@ -228,67 +251,82 @@ function buildGroupedSvg(paths, srcW, srcH, mode) {
       if (f === '#ffffff' || f === '#fefefe' || f === '#fdfdfd') continue
     }
     const bandIdx =
-      p.ny < 0.24 ? 0 : p.ny < 0.41 ? 1 : p.ny < 0.69 ? 2 : p.ny < 0.81 ? 3 : 4
-    bands[bandIdx].push(p)
+      p.ny < 0.23 ? 0 : p.ny < 0.41 ? 1 : p.ny < 0.69 ? 2 : p.ny < 0.81 ? 3 : 4
+    const waveIdx = Math.min(3, Math.floor(p.nx * 4))
+    bands[bandIdx][waveIdx].push(p)
   }
 
-  const scaleX = (1280 / srcW).toFixed(4)
-  const scaleY = (720 / srcH).toFixed(4)
-  const needsScale = srcW !== 1280 || srcH !== 720
+  const scaleX = (W / srcW).toFixed(4)
+  const scaleY = (H / srcH).toFixed(4)
+  const needsScale = srcW !== W || srcH !== H
 
   const groupIds = ['band-sky', 'band-mountains', 'band-city', 'band-trees', 'band-foreground']
+
   const groupsXml = bands
-    .map((band, idx) => {
-      const items = band
-        .map((p) => {
-          const tAttr = p.tx || p.ty ? ` transform="translate(${p.tx},${p.ty})"` : ''
-          if (mode === 'sketch') {
-            return `<path d="${p.d}"${tAttr} pathLength="100"/>`
-          }
-          return `<path d="${p.d}" fill="${p.fill}"${tAttr}/>`
+    .map((waves, bIdx) => {
+      const wavesXml = waves
+        .map((wavePaths, wIdx) => {
+          const items = wavePaths
+            .map((p) => {
+              const tAttr = p.tx || p.ty ? ` transform="translate(${p.tx},${p.ty})"` : ''
+              if (mode === 'sketch') {
+                return `<path d="${p.d}"${tAttr} pathLength="100"/>`
+              }
+              // Match thin stroke to fill to eliminate hairline antialiasing seams between Cutout tiles
+              return `<path d="${p.d}" fill="${p.fill}" stroke="${p.fill}" stroke-width="0.75" stroke-linejoin="round"${tAttr}/>`
+            })
+            .join('\n')
+          return `<g class="wave w-${bIdx}-${wIdx}">\n${items}\n</g>`
         })
         .join('\n')
-      return `<g id="${groupIds[idx]}" class="svg-band band-${idx}">\n${items}\n</g>`
+
+      // Soften sky/cloud band slightly in detailed mode so upper-left clouds look airy & scattered!
+      const filterAttr = mode === 'detail' && bIdx === 0 ? ' filter="url(#soft-sky-clouds)"' : ''
+      return `<g id="${groupIds[bIdx]}" class="svg-band band-${bIdx}"${filterAttr}>\n${wavesXml}\n</g>`
     })
     .join('\n')
+
+  const defsXml =
+    mode === 'detail'
+      ? `<defs><filter id="soft-sky-clouds" x="-2%" y="-2%" width="104%" height="104%"><feGaussianBlur stdDeviation="1.35"/></filter></defs>\n`
+      : ''
 
   const inner = needsScale
     ? `<g transform="scale(${scaleX},${scaleY})">\n${groupsXml}\n</g>`
     : groupsXml
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" preserveAspectRatio="xMidYMid slice">\n${inner}\n</svg>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice">\n${defsXml}${inner}\n</svg>`
 }
 
 async function main() {
-  console.log('1. Preparing clean inpainted image...')
+  console.log('1. Preparing 1600x900 clean inpainted image...')
   const { cleanPng } = await prepareCleanImage()
 
-  console.log('2. Generating Stage 1: Black-ink sketch SVG...')
+  console.log('2. Generating Stage 1: High-precision black-ink sketch SVG...')
   const edgePng = await buildSketchEdgePng(cleanPng)
   const sketchRawSvg = await vectorize(edgePng, {
     colorMode: ColorMode.Binary,
     hierarchical: Hierarchical.Stacked,
-    filterSpeckle: 5,
+    filterSpeckle: 4,
     colorPrecision: 6,
     layerDifference: 16,
     mode: PathSimplifyMode.Spline,
-    cornerThreshold: 60,
-    lengthThreshold: 4.0,
+    cornerThreshold: 55,
+    lengthThreshold: 3.5,
     maxIterations: 8,
     spliceThreshold: 45,
     pathPrecision: 1,
   })
   const sketchPaths = extractPaths(sketchRawSvg, W, H)
-  const sketchSvg = buildGroupedSvg(sketchPaths, W, H, 'sketch')
+  const sketchSvg = buildCutoutGroupedSvg(sketchPaths, W, H, 'sketch')
   fs.writeFileSync(path.join(OUT_DIR, 'sketch.svg'), sketchSvg)
   console.log(
     `   sketch.svg: ${sketchPaths.length} paths, ${(sketchSvg.length / 1024).toFixed(1)} KB`
   )
 
-  console.log('3. Generating Stage 2: Rough flat-color SVG...')
-  const roughW = 480
-  const roughH = 270
-  // Slight posterization via median filter keeps broad, flat painterly color blocks
+  console.log('3. Generating Stage 2: Cutout rough flat-color SVG (zero full-screen wipe)...')
+  const roughW = 560
+  const roughH = 315
   const roughPng = await sharp(cleanPng)
     .resize(roughW, roughH, { kernel: 'lanczos3' })
     .median(3)
@@ -297,54 +335,61 @@ async function main() {
 
   const roughRawSvg = await vectorize(roughPng, {
     colorMode: ColorMode.Color,
-    hierarchical: Hierarchical.Stacked,
-    filterSpeckle: 14,
+    hierarchical: Hierarchical.Cutout,
+    filterSpeckle: 12,
     colorPrecision: 5,
-    layerDifference: 15,
+    layerDifference: 18,
     mode: PathSimplifyMode.Spline,
-    cornerThreshold: 65,
-    lengthThreshold: 5.0,
+    cornerThreshold: 60,
+    lengthThreshold: 4.5,
     maxIterations: 6,
-    spliceThreshold: 55,
+    spliceThreshold: 50,
     pathPrecision: 1,
   })
   const roughPaths = extractPaths(roughRawSvg, roughW, roughH)
-  const roughSvg = buildGroupedSvg(roughPaths, roughW, roughH, 'color')
+  const roughSvg = buildCutoutGroupedSvg(roughPaths, roughW, roughH, 'rough')
   fs.writeFileSync(path.join(OUT_DIR, 'rough.svg'), roughSvg)
   console.log(
     `   rough.svg: ${roughPaths.length} paths, ${(roughSvg.length / 1024).toFixed(1)} KB`
   )
 
-  console.log('4. Generating Stage 3: High-fidelity detailed SVG...')
-  const detailW = 1024
-  const detailH = 576
+  console.log('4. Generating Stage 3: Hyper-fine crisp Cutout anime detail SVG (1600x900)...')
+  const detailW = 1600
+  const detailH = 900
   const detailPng = await sharp(cleanPng)
-    .resize(detailW, detailH, { kernel: 'lanczos3' })
+    .sharpen({ sigma: 0.65, m1: 0.9, m2: 1.5 })
     .png()
     .toBuffer()
 
   const detailRawSvg = await vectorize(detailPng, {
     colorMode: ColorMode.Color,
-    hierarchical: Hierarchical.Stacked,
-    filterSpeckle: 4,
-    colorPrecision: 6,
-    layerDifference: 14,
+    hierarchical: Hierarchical.Cutout,
+    filterSpeckle: 1,
+    colorPrecision: 7,
+    layerDifference: 7,
     mode: PathSimplifyMode.Spline,
-    cornerThreshold: 55,
-    lengthThreshold: 3.5,
-    maxIterations: 10,
-    spliceThreshold: 45,
+    cornerThreshold: 34,
+    lengthThreshold: 1.8,
+    maxIterations: 12,
+    spliceThreshold: 32,
     pathPrecision: 1,
   })
   const detailPaths = extractPaths(detailRawSvg, detailW, detailH)
-  const detailSvg = buildGroupedSvg(detailPaths, detailW, detailH, 'color')
+  const detailSvg = buildCutoutGroupedSvg(detailPaths, detailW, detailH, 'detail')
   fs.writeFileSync(path.join(OUT_DIR, 'detail.svg'), detailSvg)
   console.log(
     `   detail.svg: ${detailPaths.length} paths, ${(detailSvg.length / 1024).toFixed(1)} KB`
   )
 
-  await sharp(Buffer.from(roughSvg)).resize(960, 540).png().toFile(path.join(SCRATCH_DIR, 'preview_rough.png'))
-  await sharp(Buffer.from(detailSvg)).resize(960, 540).png().toFile(path.join(SCRATCH_DIR, 'preview_detail.png'))
+  await sharp(Buffer.from(roughSvg))
+    .resize(960, 540)
+    .png()
+    .toFile(path.join(SCRATCH_DIR, 'preview_rough_cutout.png'))
+
+  await sharp(Buffer.from(detailSvg))
+    .resize(1280, 720)
+    .png()
+    .toFile(path.join(SCRATCH_DIR, 'preview_detail_cutout.png'))
 
   console.log('Done!')
 }
