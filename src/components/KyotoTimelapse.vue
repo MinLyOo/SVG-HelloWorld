@@ -1,13 +1,320 @@
 <script setup lang="ts">
-defineProps<{
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+
+const props = defineProps<{
   playing: boolean
   sketchMarkup: string
-  roughMarkup: string
-  detailUrl: string
+  roughImage: HTMLImageElement | null
+  detailImage: HTMLImageElement | null
 }>()
 
 const subtitleChars = '4FASS K09030523+350157'.split('')
-const detailBands = [0, 1, 2, 3, 4]
+const paintCanvasRef = ref<HTMLCanvasElement | null>(null)
+
+interface BrushDab {
+  nx: number
+  ny: number
+  rx: number
+  ry: number
+  angle: number
+  startTime: number
+  duration: number
+  done: boolean
+}
+
+// Deterministic PRNG for repeatable, artistic brush stroke placement
+function mulberry32(seed: number) {
+  let a = seed >>> 0
+  return () => {
+    a |= 0
+    a = (a + 0x6d2b79f5) | 0
+    let t = Math.imul(a ^ (a >>> 15), 1 | a)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+// Generate hundreds of fine, overlapping organic brush dabs progressing naturally
+// from Sky -> Back Mountains -> Cityscape -> Mid Trees -> Foreground
+function generateBrushDabs(
+  stageStart: number,
+  stageDuration: number,
+  cols: number,
+  rows: number,
+  radiusScale: number,
+  seed: number
+): BrushDab[] {
+  const rand = mulberry32(seed)
+  const dabs: BrushDab[] = []
+  const total = cols * rows
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      // Slight organic jitter in position & timing so it looks hand-painted, never a rigid grid
+      const nx = (c + 0.5 + (rand() - 0.5) * 0.72) / cols
+      const ny = (r + 0.5 + (rand() - 0.5) * 0.72) / rows
+
+      // Progress flows gently top-to-bottom and left-to-right with organic wave variation
+      const baseProgress = (r * cols + c) / total
+      const jitter = (rand() - 0.5) * 0.045
+      const p = Math.max(0, Math.min(0.95, baseProgress + jitter))
+
+      const baseR = (1 / Math.min(cols, rows)) * radiusScale
+      const rx = baseR * (0.95 + rand() * 0.45)
+      const ry = baseR * (0.72 + rand() * 0.42)
+      const angle = (rand() - 0.5) * 0.9
+
+      dabs.push({
+        nx: Math.max(0, Math.min(1, nx)),
+        ny: Math.max(0, Math.min(1, ny)),
+        rx,
+        ry,
+        angle,
+        startTime: stageStart + p * (stageDuration - 0.55),
+        duration: 0.45 + rand() * 0.25,
+        done: false,
+      })
+    }
+  }
+
+  return dabs
+}
+
+// Draw image with exact "object-fit: cover" / preserveAspectRatio="xMidYMid slice" alignment
+function drawImageCover(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  cw: number,
+  ch: number
+) {
+  const iw = img.naturalWidth || 2169
+  const ih = img.naturalHeight || 1220
+  const scale = Math.max(cw / iw, ch / ih)
+  const dw = iw * scale
+  const dh = ih * scale
+  const dx = (cw - dw) * 0.5
+  const dy = (ch - dh) * 0.5
+  ctx.drawImage(img, dx, dy, dw, dh)
+}
+
+// Stamp a soft-feathered watercolor/gouache ellipse dab onto a mask canvas
+function stampSoftDab(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  dab: BrushDab,
+  alpha: number
+) {
+  const cx = dab.nx * w
+  const cy = dab.ny * h
+  const rx = dab.rx * w
+  const ry = dab.ry * h
+
+  ctx.save()
+  ctx.translate(cx, cy)
+  ctx.rotate(dab.angle)
+  ctx.scale(1, ry / Math.max(1, rx))
+
+  const grad = ctx.createRadialGradient(0, 0, rx * 0.18, 0, 0, rx)
+  grad.addColorStop(0, `rgba(255,255,255,${alpha.toFixed(3)})`)
+  grad.addColorStop(0.58, `rgba(255,255,255,${(alpha * 0.85).toFixed(3)})`)
+  grad.addColorStop(1, 'rgba(255,255,255,0)')
+
+  ctx.fillStyle = grad
+  ctx.beginPath()
+  ctx.arc(0, 0, rx, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.restore()
+}
+
+let rafId = 0
+let roughBuf: HTMLCanvasElement | null = null
+let detailBuf: HTMLCanvasElement | null = null
+let roughMask: HTMLCanvasElement | null = null
+let detailMask: HTMLCanvasElement | null = null
+let workLayer: HTMLCanvasElement | null = null
+let animStartMs = 0
+let paintingFinished = false
+
+// Stage 2 (Rough): 8.0s -> 15.5s (7.5s, 22x12 = 264 fine painterly dabs)
+// Stage 3 (Detail): 15.5s -> 25.5s (10.0s, 30x16 = 480 ultra-fine painterly dabs)
+const STAGE2_START = 8.0
+const STAGE2_END = 15.5
+const STAGE3_START = 15.5
+const STAGE3_END = 25.5
+
+let roughDabs: BrushDab[] = []
+let detailDabs: BrushDab[] = []
+
+function initBuffers() {
+  const display = paintCanvasRef.value
+  if (!display || !props.roughImage || !props.detailImage) return
+
+  const dpr = Math.min(window.devicePixelRatio || 1, 2)
+  const cw = Math.round(window.innerWidth * dpr)
+  const ch = Math.round(window.innerHeight * dpr)
+
+  display.width = cw
+  display.height = ch
+
+  roughBuf = document.createElement('canvas')
+  roughBuf.width = cw
+  roughBuf.height = ch
+  const rCtx = roughBuf.getContext('2d')!
+  drawImageCover(rCtx, props.roughImage, cw, ch)
+
+  detailBuf = document.createElement('canvas')
+  detailBuf.width = cw
+  detailBuf.height = ch
+  const dCtx = detailBuf.getContext('2d')!
+  drawImageCover(dCtx, props.detailImage, cw, ch)
+
+  // Half-resolution soft brush masks for feather-light GPU/CPU cost
+  const mw = Math.max(320, Math.round(cw * 0.5))
+  const mh = Math.max(180, Math.round(ch * 0.5))
+
+  roughMask = document.createElement('canvas')
+  roughMask.width = mw
+  roughMask.height = mh
+
+  detailMask = document.createElement('canvas')
+  detailMask.width = mw
+  detailMask.height = mh
+
+  workLayer = document.createElement('canvas')
+  workLayer.width = cw
+  workLayer.height = ch
+
+  // If already finished (e.g. window resize after animation completes), draw full detail immediately
+  if (paintingFinished) {
+    const out = display.getContext('2d')!
+    out.clearRect(0, 0, cw, ch)
+    out.drawImage(detailBuf, 0, 0)
+  }
+}
+
+function renderFrame(now: number) {
+  const display = paintCanvasRef.value
+  if (!display || !roughBuf || !detailBuf || !roughMask || !detailMask || !workLayer) return
+
+  const elapsed = (now - animStartMs) / 1000
+  const cw = display.width
+  const ch = display.height
+  const mw = roughMask.width
+  const mh = roughMask.height
+
+  // Stage 1 (0s -> 8.0s): canvas stays transparent while pure SVG black lines draw
+  if (elapsed < STAGE2_START) {
+    rafId = requestAnimationFrame(renderFrame)
+    return
+  }
+
+  let dirty = false
+
+  // Update Stage 2 (Rough coloring) soft brush mask
+  const rmCtx = roughMask.getContext('2d')!
+  if (elapsed >= STAGE2_START && elapsed <= STAGE2_END + 0.6) {
+    for (let i = 0; i < roughDabs.length; i++) {
+      const dab = roughDabs[i]
+      if (dab.done || elapsed < dab.startTime) continue
+      const p = Math.min(1, (elapsed - dab.startTime) / dab.duration)
+      stampSoftDab(rmCtx, mw, mh, dab, 0.24 + p * 0.45)
+      dirty = true
+      if (p >= 1) {
+        stampSoftDab(rmCtx, mw, mh, dab, 1.0)
+        dab.done = true
+      }
+    }
+  } else if (elapsed > STAGE2_END + 0.6 && elapsed < STAGE3_START + 0.2) {
+    rmCtx.fillStyle = '#ffffff'
+    rmCtx.fillRect(0, 0, mw, mh)
+    dirty = true
+  }
+
+  // Update Stage 3 (Fine detailed coloring) soft brush mask
+  const dmCtx = detailMask.getContext('2d')!
+  if (elapsed >= STAGE3_START && elapsed <= STAGE3_END + 0.4) {
+    for (let i = 0; i < detailDabs.length; i++) {
+      const dab = detailDabs[i]
+      if (dab.done || elapsed < dab.startTime) continue
+      const p = Math.min(1, (elapsed - dab.startTime) / dab.duration)
+      stampSoftDab(dmCtx, mw, mh, dab, 0.26 + p * 0.48)
+      dirty = true
+      if (p >= 1) {
+        stampSoftDab(dmCtx, mw, mh, dab, 1.0)
+        dab.done = true
+      }
+    }
+  }
+
+  // Final lock-in at 25.5s: draw 100% crisp full detail SVG buffer and stop rAF loop (0% idle CPU!)
+  if (elapsed >= STAGE3_END + 0.45) {
+    const out = display.getContext('2d')!
+    out.clearRect(0, 0, cw, ch)
+    out.drawImage(detailBuf, 0, 0)
+    paintingFinished = true
+    return
+  }
+
+  if (dirty) {
+    const out = display.getContext('2d')!
+    const wCtx = workLayer.getContext('2d')!
+    out.clearRect(0, 0, cw, ch)
+
+    // Composite Stage 2 masked rough SVG
+    wCtx.globalCompositeOperation = 'source-over'
+    wCtx.clearRect(0, 0, cw, ch)
+    wCtx.drawImage(roughMask, 0, 0, cw, ch)
+    wCtx.globalCompositeOperation = 'source-in'
+    wCtx.drawImage(roughBuf, 0, 0)
+    out.drawImage(workLayer, 0, 0)
+
+    // Composite Stage 3 masked 61,523-path detail SVG
+    if (elapsed >= STAGE3_START) {
+      wCtx.globalCompositeOperation = 'source-over'
+      wCtx.clearRect(0, 0, cw, ch)
+      wCtx.drawImage(detailMask, 0, 0, cw, ch)
+      wCtx.globalCompositeOperation = 'source-in'
+      wCtx.drawImage(detailBuf, 0, 0)
+      out.drawImage(workLayer, 0, 0)
+    }
+  }
+
+  rafId = requestAnimationFrame(renderFrame)
+}
+
+function startPaintingLoop() {
+  cancelAnimationFrame(rafId)
+  paintingFinished = false
+  roughDabs = generateBrushDabs(STAGE2_START, STAGE2_END - STAGE2_START, 22, 12, 1.15, 202701)
+  detailDabs = generateBrushDabs(STAGE3_START, STAGE3_END - STAGE3_START, 30, 16, 1.1, 202702)
+  initBuffers()
+  animStartMs = performance.now()
+  rafId = requestAnimationFrame(renderFrame)
+}
+
+function handleResize() {
+  initBuffers()
+}
+
+watch(
+  () => [props.playing, props.roughImage, props.detailImage] as const,
+  ([isPlaying, rImg, dImg]) => {
+    if (isPlaying && rImg && dImg) {
+      startPaintingLoop()
+    }
+  },
+  { immediate: true }
+)
+
+onMounted(() => {
+  window.addEventListener('resize', handleResize)
+})
+
+onBeforeUnmount(() => {
+  cancelAnimationFrame(rafId)
+  window.removeEventListener('resize', handleResize)
+})
 </script>
 
 <template>
@@ -36,31 +343,18 @@ const detailBands = [0, 1, 2, 3, 4]
       </g>
     </svg>
 
-    <!-- Layer 1: Stage 2 — Disjoint Cutout rough flat-color SVG (8.0s - 13.5s, 147 paths, zero full-screen wipe) -->
-    <div class="layer-host rough-host" aria-hidden="true" v-html="roughMarkup" />
-
-    <!-- Layer 2: Stage 3 — GPU-cached 61,523-path pure SVG revealed smoothly across 5 feathered depth bands (13.5s - 21.2s) -->
-    <div v-if="detailUrl" class="layer-host detail-host" aria-hidden="true">
-      <div
-        v-for="b in detailBands"
-        :key="`db-${b}`"
-        class="detail-band"
-        :class="`db-${b}`"
-      >
-        <img :src="detailUrl" alt="" class="detail-svg-img" decoding="sync" />
-      </div>
-    </div>
+    <!-- Layer 1 & 2: Silky 60fps fine-grained brush canvas compositing pre-decoded rough.svg & 61k-path detail.svg -->
+    <canvas ref="paintCanvasRef" class="layer-canvas" aria-hidden="true" />
 
     <!-- Layer 3: Stage 1 — Native 2169x1220 fine black-ink sketch SVG (0.0s - 8.0s) -->
     <div class="layer-host sketch-host" aria-hidden="true" v-html="sketchMarkup" />
 
-    <!-- Layer 4: Subtle upper-right sunlight sheen & Stage 4 Typography (no brush-sheen beams) -->
+    <!-- Layer 4: Subtle upper-right sunlight sheen -->
     <svg
       class="layer-svg finish-layer"
       viewBox="0 0 2169 1220"
       preserveAspectRatio="xMidYMid slice"
-      role="img"
-      aria-label="2027年 京都 延时摄影矢量绘制动画"
+      aria-hidden="true"
     >
       <defs>
         <radialGradient id="sun-bloom" cx="0.90" cy="0.06" r="0.38">
@@ -68,13 +362,7 @@ const detailBands = [0, 1, 2, 3, 4]
           <stop offset="45%" stop-color="#fffbef" stop-opacity="0.11" />
           <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
         </radialGradient>
-
-        <filter id="title-shadow" x="-10%" y="-20%" width="120%" height="150%">
-          <feDropShadow dx="0" dy="3.5" stdDeviation="7" flood-color="#1c2c44" flood-opacity="0.46" />
-        </filter>
       </defs>
-
-      <!-- Subtle upper-right sky sun sheen (18.8s - 21.2s) -->
       <g class="atmosphere-layer" pointer-events="none">
         <rect
           x="0"
@@ -85,27 +373,24 @@ const detailBands = [0, 1, 2, 3, 4]
           style="mix-blend-mode: screen"
         />
       </g>
-
-      <!-- Stage 4: Typography matching exact original hello-world.jpg coordinates (21.2s - 24.2s) -->
-      <g class="typography-layer" filter="url(#title-shadow)">
-        <text
-          x="1084.5"
-          y="654"
-          text-anchor="middle"
-          class="title-main"
-          xml:space="preserve"
-        >2027年 京都</text>
-
-        <text x="1084.5" y="761" text-anchor="middle" class="title-sub">
-          <tspan
-            v-for="(ch, idx) in subtitleChars"
-            :key="`sub-${idx}`"
-            class="sub-char"
-            :style="{ '--cd': `${22.35 + idx * 0.068}s` }"
-          >{{ ch }}</tspan>
-        </text>
-      </g>
     </svg>
+
+    <!-- Layer 5: Stage 4 — 3D Flip Typography ("2027年 京都" + code -> backward flip -> "你好 世界") -->
+    <div class="title-overlay" role="img" aria-label="2027年 京都 — 你好 世界">
+      <div class="title-flip-stage">
+        <div class="title-face title-front">2027年 京都</div>
+        <div class="title-face title-back">你好 世界</div>
+      </div>
+
+      <div class="subtitle-row">
+        <span
+          v-for="(ch, idx) in subtitleChars"
+          :key="`sub-${idx}`"
+          class="sub-char"
+          :style="{ '--cd': `${26.6 + idx * 0.068}s` }"
+        >{{ ch === ' ' ? '\u00A0' : ch }}</span>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -121,13 +406,13 @@ const detailBands = [0, 1, 2, 3, 4]
 }
 
 .layer-svg,
-.layer-host {
+.layer-host,
+.layer-canvas {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   pointer-events: none;
-  contain: layout style paint;
 }
 
 .layer-host :deep(svg) {
@@ -166,88 +451,82 @@ const detailBands = [0, 1, 2, 3, 4]
   stroke-width: 1.15;
 }
 
-/* Stage 2: Disjoint Cutout rough waves (pure GPU clip-path + opacity, zero filter repaint) */
-.rough-host :deep(.wave) {
-  opacity: 0;
-  clip-path: inset(0 100% 0 0);
-  will-change: clip-path, opacity;
-}
-
-/* Stage 3: 5 GPU-composited feathered depth bands sharing the single pre-decoded 61,523-path detail.svg */
-.detail-band {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  clip-path: inset(0 100% 0 0);
-  will-change: clip-path, opacity;
-  transform: translateZ(0);
-}
-
-.detail-svg-img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: center;
-}
-
-/* Soft vertical feathered masks per depth band so band transitions are seamless */
-.db-0 {
-  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 22%, transparent 26%);
-  mask-image: linear-gradient(to bottom, #000 0%, #000 22%, transparent 26%);
-}
-.db-1 {
-  -webkit-mask-image: linear-gradient(to bottom, transparent 20%, #000 24%, #000 41%, transparent 45%);
-  mask-image: linear-gradient(to bottom, transparent 20%, #000 24%, #000 41%, transparent 45%);
-}
-.db-2 {
-  -webkit-mask-image: linear-gradient(to bottom, transparent 39%, #000 43%, #000 69%, transparent 73%);
-  mask-image: linear-gradient(to bottom, transparent 39%, #000 43%, #000 69%, transparent 73%);
-}
-.db-3 {
-  -webkit-mask-image: linear-gradient(to bottom, transparent 67%, #000 71%, #000 81%, transparent 85%);
-  mask-image: linear-gradient(to bottom, transparent 67%, #000 71%, #000 81%, transparent 85%);
-}
-.db-4 {
-  -webkit-mask-image: linear-gradient(to bottom, transparent 79%, #000 83%, #000 100%);
-  mask-image: linear-gradient(to bottom, transparent 79%, #000 83%, #000 100%);
-}
-
 .atmosphere-layer {
   opacity: 0;
   will-change: opacity;
 }
 
-.title-main {
+/* ---------- Stage 4: 3D Flip Typography Overlay ---------- */
+.title-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding-top: 2.5vh;
+  pointer-events: none;
+  perspective: 1400px;
+}
+
+.title-flip-stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  transform-style: preserve-3d;
+}
+
+.title-face {
+  grid-area: 1 / 1;
   font-family: 'Noto Sans JP', 'Hiragino Sans', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  font-size: 165px;
+  font-size: clamp(36px, min(7.6vw, 13.5vh), 156px);
   font-weight: 800;
-  fill: #ffffff;
+  line-height: 1.08;
+  color: #ffffff;
   letter-spacing: 0.03em;
+  white-space: nowrap;
+  text-shadow: 0 3px 14px rgba(28, 44, 68, 0.46);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  transform-origin: center center;
+  will-change: transform, opacity;
+}
+
+.title-front {
   opacity: 0;
 }
 
-.title-sub {
+.title-back {
+  opacity: 0;
+  transform: rotateX(-90deg);
+}
+
+.subtitle-row {
+  margin-top: 0.9vh;
   font-family: 'Space Grotesk', 'Noto Sans JP', 'Segoe UI', sans-serif;
-  font-size: 52px;
+  font-size: clamp(13px, min(2.4vw, 4.25vh), 48px);
   font-weight: 700;
-  fill: #ffffff;
+  color: #ffffff;
   letter-spacing: 0.075em;
+  white-space: nowrap;
+  text-shadow: 0 2px 10px rgba(28, 44, 68, 0.46);
+  transform-origin: center top;
+  will-change: transform, opacity;
 }
 
 .sub-char {
+  display: inline-block;
   opacity: 0;
 }
 
-/* ========================================================= */
-/* ACTIVE TIMELINE (~24.2s total, locked 60fps GPU playback) */
-/* Phase 1:  0.0s -  8.0s  Black-ink sketch (20 waves)       */
-/* Phase 2:  8.0s - 13.5s  Cutout rough brush-wash sweeps    */
-/* Phase 3: 13.5s - 21.2s  GPU-cached 61k-path detail sweeps */
-/* Phase 4: 21.2s - 24.2s  Typography reveal                 */
-/* ========================================================= */
+/* ================================================================= */
+/* ACTIVE TIMELINE (~32.0s total)                                    */
+/* Phase 1:  0.0s -  8.0s  Black-ink sketch (20 waves)               */
+/* Phase 2:  8.0s - 15.5s  Fine rough brush coloring (264 dabs)      */
+/* Phase 3: 15.5s - 25.5s  Ultra-fine detail brush coloring (480)    */
+/* Phase 4: 25.5s - 30.2s  "2027年 京都" & code appear + hold        */
+/* Phase 5: 30.2s - 32.0s  Backward 3D flip -> "你好 世界"           */
+/* ================================================================= */
 
 .is-playing .guide-lines {
   animation: guide-pulse 3.6s ease-out 0.05s forwards;
@@ -279,54 +558,34 @@ const detailBands = [0, 1, 2, 3, 4]
 .is-playing .sketch-host :deep(.w-4-2 path) { animation: draw-ink 1.45s ease-out 6.8s forwards; }
 .is-playing .sketch-host :deep(.w-4-3 path) { animation: draw-ink 1.45s ease-out 7.15s forwards; }
 
+/* Soften black ink gently during Stage 3 (17.5s -> 24.5s) */
 .is-playing .sketch-host {
-  animation: soften-ink 4.8s ease-in-out 14.8s forwards;
+  animation: soften-ink 7.0s ease-in-out 17.5s forwards;
 }
-
-/* ---------- Phase 2: Disjoint Cutout rough sweeps (8.0s - 13.5s) ---------- */
-.is-playing .rough-host :deep(.w-0-0) { animation: band-sweep 0.8s cubic-bezier(0.22, 0.61, 0.36, 1) 8.0s forwards; }
-.is-playing .rough-host :deep(.w-0-1) { animation: band-sweep 0.8s cubic-bezier(0.22, 0.61, 0.36, 1) 8.22s forwards; }
-.is-playing .rough-host :deep(.w-0-2) { animation: band-sweep 0.8s cubic-bezier(0.22, 0.61, 0.36, 1) 8.44s forwards; }
-.is-playing .rough-host :deep(.w-0-3) { animation: band-sweep 0.8s cubic-bezier(0.22, 0.61, 0.36, 1) 8.66s forwards; }
-
-.is-playing .rough-host :deep(.w-1-0) { animation: band-sweep 0.85s cubic-bezier(0.22, 0.61, 0.36, 1) 8.95s forwards; }
-.is-playing .rough-host :deep(.w-1-1) { animation: band-sweep 0.85s cubic-bezier(0.22, 0.61, 0.36, 1) 9.18s forwards; }
-.is-playing .rough-host :deep(.w-1-2) { animation: band-sweep 0.85s cubic-bezier(0.22, 0.61, 0.36, 1) 9.41s forwards; }
-.is-playing .rough-host :deep(.w-1-3) { animation: band-sweep 0.85s cubic-bezier(0.22, 0.61, 0.36, 1) 9.64s forwards; }
-
-.is-playing .rough-host :deep(.w-2-0) { animation: band-sweep 0.9s cubic-bezier(0.22, 0.61, 0.36, 1) 9.95s forwards; }
-.is-playing .rough-host :deep(.w-2-1) { animation: band-sweep 0.9s cubic-bezier(0.22, 0.61, 0.36, 1) 10.2s forwards; }
-.is-playing .rough-host :deep(.w-2-2) { animation: band-sweep 0.9s cubic-bezier(0.22, 0.61, 0.36, 1) 10.45s forwards; }
-.is-playing .rough-host :deep(.w-2-3) { animation: band-sweep 0.9s cubic-bezier(0.22, 0.61, 0.36, 1) 10.7s forwards; }
-
-.is-playing .rough-host :deep(.w-3-0) { animation: band-sweep 0.85s cubic-bezier(0.22, 0.61, 0.36, 1) 11.0s forwards; }
-.is-playing .rough-host :deep(.w-3-1) { animation: band-sweep 0.85s cubic-bezier(0.22, 0.61, 0.36, 1) 11.22s forwards; }
-.is-playing .rough-host :deep(.w-3-2) { animation: band-sweep 0.85s cubic-bezier(0.22, 0.61, 0.36, 1) 11.44s forwards; }
-.is-playing .rough-host :deep(.w-3-3) { animation: band-sweep 0.85s cubic-bezier(0.22, 0.61, 0.36, 1) 11.66s forwards; }
-
-.is-playing .rough-host :deep(.w-4-0) { animation: band-sweep 0.9s cubic-bezier(0.22, 0.61, 0.36, 1) 11.95s forwards; }
-.is-playing .rough-host :deep(.w-4-1) { animation: band-sweep 0.9s cubic-bezier(0.22, 0.61, 0.36, 1) 12.18s forwards; }
-.is-playing .rough-host :deep(.w-4-2) { animation: band-sweep 0.9s cubic-bezier(0.22, 0.61, 0.36, 1) 12.41s forwards; }
-.is-playing .rough-host :deep(.w-4-3) { animation: band-sweep 0.9s cubic-bezier(0.22, 0.61, 0.36, 1) 12.64s forwards; }
-
-/* ---------- Phase 3: GPU-composited 5-band detail sweeps (13.5s - 21.2s) ---------- */
-.is-playing .db-0 { animation: band-sweep 1.65s cubic-bezier(0.25, 0.46, 0.45, 0.94) 13.5s forwards; }
-.is-playing .db-1 { animation: band-sweep 1.75s cubic-bezier(0.25, 0.46, 0.45, 0.94) 14.85s forwards; }
-.is-playing .db-2 { animation: band-sweep 1.95s cubic-bezier(0.25, 0.46, 0.45, 0.94) 16.25s forwards; }
-.is-playing .db-3 { animation: band-sweep 1.75s cubic-bezier(0.25, 0.46, 0.45, 0.94) 17.85s forwards; }
-.is-playing .db-4 { animation: band-sweep 1.85s cubic-bezier(0.25, 0.46, 0.45, 0.94) 19.2s forwards; }
 
 .is-playing .atmosphere-layer {
-  animation: fade-in 2.4s ease-out 18.8s forwards;
+  animation: fade-in 3.0s ease-out 22.5s forwards;
 }
 
-/* ---------- Phase 4: Typography reveal (21.2s - 24.2s) ---------- */
-.is-playing .title-main {
-  animation: title-emerge 1.45s cubic-bezier(0.16, 1, 0.3, 1) 21.2s forwards;
+/* ---------- Phase 4 & 5: Typography reveal + 3D backward flip to "你好 世界" ---------- */
+.is-playing .title-front {
+  animation:
+    title-emerge 1.45s cubic-bezier(0.16, 1, 0.3, 1) 25.5s forwards,
+    flip-back-out 0.85s cubic-bezier(0.55, 0.05, 0.68, 0.53) 30.2s forwards;
 }
 
 .is-playing .sub-char {
-  animation: fade-in 0.38s ease-out var(--cd, 22.4s) forwards;
+  animation: fade-in 0.38s ease-out var(--cd, 26.6s) forwards;
+}
+
+/* Subtitle vanishes smoothly alongside "2027年 京都" when flipping back */
+.is-playing .subtitle-row {
+  animation: subtitle-vanish 0.72s cubic-bezier(0.55, 0.05, 0.68, 0.53) 30.2s forwards;
+}
+
+/* "你好 世界" flips cleanly forward from the back right as "2027年 京都" clears 90deg */
+.is-playing .title-back {
+  animation: flip-front-in 0.95s cubic-bezier(0.22, 1, 0.36, 1) 30.92s forwards;
 }
 
 /* ---------- Keyframes ---------- */
@@ -353,20 +612,6 @@ const detailBands = [0, 1, 2, 3, 4]
   100% { opacity: 0.08; }
 }
 
-@keyframes band-sweep {
-  0% {
-    opacity: 0.35;
-    clip-path: inset(0 100% 0 0);
-  }
-  18% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 1;
-    clip-path: inset(0 0% 0 0);
-  }
-}
-
 @keyframes fade-in {
   0% { opacity: 0; }
   100% { opacity: 1; }
@@ -376,12 +621,51 @@ const detailBands = [0, 1, 2, 3, 4]
   0% {
     opacity: 0;
     letter-spacing: 0.14em;
-    transform: translateY(14px);
+    transform: translateY(12px) rotateX(0deg);
   }
   100% {
     opacity: 1;
     letter-spacing: 0.03em;
-    transform: translateY(0);
+    transform: translateY(0) rotateX(0deg);
+  }
+}
+
+@keyframes flip-back-out {
+  0% {
+    opacity: 1;
+    transform: rotateX(0deg) scale(1);
+  }
+  75% {
+    opacity: 0.45;
+  }
+  100% {
+    opacity: 0;
+    transform: rotateX(90deg) scale(0.94);
+  }
+}
+
+@keyframes subtitle-vanish {
+  0% {
+    opacity: 1;
+    transform: translateY(0) rotateX(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-8px) rotateX(55deg);
+  }
+}
+
+@keyframes flip-front-in {
+  0% {
+    opacity: 0;
+    transform: rotateX(-90deg) scale(0.94);
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: rotateX(0deg) scale(1);
   }
 }
 </style>

@@ -4,8 +4,8 @@ import KyotoTimelapse from './components/KyotoTimelapse.vue'
 
 const playing = ref(false)
 const sketchMarkup = ref('')
-const roughMarkup = ref('')
-const detailUrl = ref('')
+const roughImage = ref<HTMLImageElement | null>(null)
+const detailImage = ref<HTMLImageElement | null>(null)
 
 async function loadSvgText(url: string): Promise<string> {
   const res = await fetch(url)
@@ -13,9 +13,8 @@ async function loadSvgText(url: string): Promise<string> {
   return res.text()
 }
 
-// Preload AND decode the 61,523-path detail SVG onto the GPU BEFORE animation starts
-// so Stage 3 composites at a locked 60fps with zero main-thread stutter!
-async function preloadDetailSvg(url: string): Promise<string> {
+// Preload AND decode pure SVG vector assets before starting animation
+async function loadDecodedSvgImage(url: string): Promise<HTMLImageElement> {
   const img = new Image()
   img.decoding = 'async'
   img.src = url
@@ -27,7 +26,7 @@ async function preloadDetailSvg(url: string): Promise<string> {
       img.onerror = (e) => reject(e)
     })
   }
-  return url
+  return img
 }
 
 onMounted(async () => {
@@ -35,21 +34,21 @@ onMounted(async () => {
     document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()
   const fontTimeout = new Promise((resolve) => setTimeout(resolve, 1400))
 
-  // Cache & GPU-decode all vector layers and web fonts before starting the drawing animation
+  // Cache & decode all three pure SVG layers and web fonts before launching the time-lapse
   const [sketch, rough, detail] = await Promise.all([
     loadSvgText('/svg/sketch.svg'),
-    loadSvgText('/svg/rough.svg'),
-    preloadDetailSvg('/svg/detail.svg'),
+    loadDecodedSvgImage('/svg/rough.svg'),
+    loadDecodedSvgImage('/svg/detail.svg'),
     Promise.race([fontsReady, fontTimeout]),
   ])
 
   sketchMarkup.value = sketch
-  roughMarkup.value = rough
-  detailUrl.value = detail
+  roughImage.value = rough
+  detailImage.value = detail
 
   await nextTick()
 
-  // Allow two compositor frames for initial blank paper paint so frame 0 has zero hitch
+  // Wait two frames so initial warm paper & pre-rendered offscreen buffers are settled cleanly
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {
       playing.value = true
@@ -63,8 +62,8 @@ onMounted(async () => {
     <KyotoTimelapse
       :playing="playing"
       :sketch-markup="sketchMarkup"
-      :rough-markup="roughMarkup"
-      :detail-url="detailUrl"
+      :rough-image="roughImage"
+      :detail-image="detailImage"
     />
   </main>
 </template>
