@@ -289,24 +289,25 @@ function buildMaskedDetailSvg(rawSvg) {
   const innerMatch = rawSvg.match(/<svg[^>]*>([\s\S]*)<\/svg>/)
   const innerPaths = innerMatch ? innerMatch[1].trim() : ''
 
-  // Build 20 feathered mask tiles (5 depth rows x 4 horizontal columns)
-  // Row boundaries match the 5 scene depth bands: Sky, Mountains, City, Mid Trees, Foreground
+  // Build 20 feathered mask tiles (5 depth rows x 4 horizontal columns) with outer edge bleed
+  // so feGaussianBlur NEVER darkens or softens the canvas borders, and each tile sweeps left-to-right!
   const rowBounds = [
-    [0, 290],
-    [265, 515],
-    [490, 860],
-    [835, 1005],
-    [980, 1220],
+    [-80, 295],
+    [265, 520],
+    [490, 865],
+    [835, 1010],
+    [980, H + 80],
   ]
   const colW = W / 4
-  const padX = 48
+  const padX = 56
 
   const maskTiles = []
   for (let r = 0; r < 5; r++) {
     const [y0, y1] = rowBounds[r]
     for (let c = 0; c < 4; c++) {
-      const x = Math.max(0, Math.round(c * colW - padX))
-      const w = Math.min(W - x, Math.round(colW + padX * 2))
+      const x = c === 0 ? -80 : Math.round(c * colW - padX)
+      const xEnd = c === 3 ? W + 80 : Math.round((c + 1) * colW + padX)
+      const w = xEnd - x
       maskTiles.push(
         `<rect class="d-tile dt-${r}-${c}" x="${x}" y="${y0}" width="${w}" height="${y1 - y0}" fill="#ffffff"/>`
       )
@@ -316,10 +317,10 @@ function buildMaskedDetailSvg(rawSvg) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice">
 <defs>
   <filter id="mask-feather" x="-10%" y="-10%" width="120%" height="120%">
-    <feGaussianBlur stdDeviation="24"/>
+    <feGaussianBlur stdDeviation="22"/>
   </filter>
   <mask id="detail-reveal-mask" maskUnits="userSpaceOnUse">
-    <rect x="0" y="0" width="${W}" height="${H}" fill="#000000"/>
+    <rect x="-80" y="-80" width="${W + 160}" height="${H + 160}" fill="#000000"/>
     <g filter="url(#mask-feather)">
       ${maskTiles.join('\n      ')}
     </g>
@@ -387,8 +388,36 @@ async function main() {
   )
 
   console.log(`4. Generating Stage 3: 10x ULTRA-FINE Hierarchical.Stacked native ${W}x${H} detail SVG...`)
-  const detailPng = await sharp(cleanPng)
-    .sharpen({ sigma: 0.5, m1: 0.8, m2: 1.4 })
+  // Enhance crisp local clarity specifically on the back mountains (y: 200..540) so ridges & foliage shading are sharp, never blurry!
+  const baseRaw = await sharp(cleanPng).removeAlpha().raw().toBuffer()
+  const mtSharp = await sharp(cleanPng)
+    .sharpen({ sigma: 1.4, m1: 1.4, m2: 2.6 })
+    .modulate({ saturation: 1.06 })
+    .removeAlpha()
+    .raw()
+    .toBuffer()
+  const citySharp = await sharp(cleanPng)
+    .sharpen({ sigma: 0.55, m1: 0.9, m2: 1.5 })
+    .removeAlpha()
+    .raw()
+    .toBuffer()
+
+  // Blend mountain-clarity band smoothly into the full image (y: 200..530)
+  const merged = Buffer.from(citySharp)
+  for (let y = 200; y <= 530; y++) {
+    const fadeTop = Math.min(1, (y - 200) / 35)
+    const fadeBot = Math.min(1, (530 - y) / 45)
+    const alpha = fadeTop * fadeBot
+    for (let x = 0; x < W; x++) {
+      const idx = (y * W + x) * 3
+      for (let c = 0; c < 3; c++) {
+        merged[idx + c] = Math.round(citySharp[idx + c] * (1 - alpha) + mtSharp[idx + c] * alpha)
+      }
+    }
+  }
+  void baseRaw
+
+  const detailPng = await sharp(merged, { raw: { width: W, height: H, channels: 3 } })
     .png()
     .toBuffer()
 
@@ -397,12 +426,12 @@ async function main() {
     hierarchical: Hierarchical.Stacked,
     filterSpeckle: 1,
     colorPrecision: 8,
-    layerDifference: 4,
+    layerDifference: 3,
     mode: PathSimplifyMode.Polygon,
-    cornerThreshold: 25,
+    cornerThreshold: 22,
     lengthThreshold: 1.0,
     maxIterations: 12,
-    spliceThreshold: 25,
+    spliceThreshold: 24,
     pathPrecision: 0,
   })
 
