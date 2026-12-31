@@ -11,10 +11,10 @@ const subtitleChars = '4FASS K09030523+350157'.split('')
 
 <template>
   <div class="stage" :class="{ 'is-playing': playing }">
-    <!-- Layer 0: Warm anime drawing paper & drafting perspective guides -->
+    <!-- Layer 0: Warm anime drawing paper & drafting perspective guides (native 2169x1220) -->
     <svg
       class="layer-svg paper-layer"
-      viewBox="0 0 1600 900"
+      viewBox="0 0 2169 1220"
       preserveAspectRatio="xMidYMid slice"
       aria-hidden="true"
     >
@@ -24,98 +24,70 @@ const subtitleChars = '4FASS K09030523+350157'.split('')
           <stop offset="100%" stop-color="#f2f0e8" />
         </linearGradient>
       </defs>
-      <rect x="0" y="0" width="1600" height="900" fill="url(#paper-bg)" />
-      <g class="guide-lines" stroke="#8a95a8" stroke-width="0.75" stroke-dasharray="6 6" fill="none">
-        <line x1="0" y1="442" x2="1600" y2="442" />
-        <line x1="800" y1="0" x2="800" y2="900" />
-        <line x1="800" y1="442" x2="0" y2="860" />
-        <line x1="800" y1="442" x2="1600" y2="860" />
-        <line x1="800" y1="442" x2="0" y2="175" />
-        <line x1="800" y1="442" x2="1600" y2="175" />
+      <rect x="0" y="0" width="2169" height="1220" fill="url(#paper-bg)" />
+      <g class="guide-lines" stroke="#8a95a8" stroke-width="1" stroke-dasharray="8 8" fill="none">
+        <line x1="0" y1="600" x2="2169" y2="600" />
+        <line x1="1084.5" y1="0" x2="1084.5" y2="1220" />
+        <line x1="1084.5" y1="600" x2="0" y2="1160" />
+        <line x1="1084.5" y1="600" x2="2169" y2="1160" />
+        <line x1="1084.5" y1="600" x2="0" y2="240" />
+        <line x1="1084.5" y1="600" x2="2169" y2="240" />
       </g>
     </svg>
 
     <!-- Layer 1: Stage 2 — Disjoint Cutout rough flat-color SVG (8.0s - 13.5s, zero full-screen wipe) -->
     <div class="layer-host rough-host" aria-hidden="true" v-html="roughMarkup" />
 
-    <!-- Layer 2: Stage 3 — Hyper-fine 1600x900 Cutout anime detail SVG (13.5s - 21.0s) -->
+    <!-- Layer 2: Stage 3 — Native 2169x1220 razor-sharp Polygon Cutout detail SVG (13.5s - 21.2s) -->
     <div class="layer-host detail-host" aria-hidden="true" v-html="detailMarkup" />
 
-    <!-- Layer 3: Stage 1 — Crisp black-ink sketch SVG (0.0s - 8.0s, softens 15.0s - 20.0s) -->
+    <!-- Layer 3: Stage 1 — Native 2169x1220 fine black-ink sketch SVG (0.0s - 8.0s, softens 14.8s - 19.6s) -->
     <div class="layer-host sketch-host" aria-hidden="true" v-html="sketchMarkup" />
 
-    <!-- Layer 4: Kyoto afternoon sunlight, faint back-mountain atmosphere & Stage 4 Typography -->
+    <!-- Layer 4: Subtle sunlight bloom enhancer & Stage 4 Typography (native 2169x1220) -->
     <svg
       class="layer-svg finish-layer"
-      viewBox="0 0 1600 900"
+      viewBox="0 0 2169 1220"
       preserveAspectRatio="xMidYMid slice"
       role="img"
       aria-label="2027年 京都 延时摄影矢量绘制动画"
     >
       <defs>
-        <!-- Top-right afternoon sunlight bloom matching original hello-world.jpg -->
-        <radialGradient id="sun-bloom" cx="0.86" cy="0.08" r="0.62">
-          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.95" />
-          <stop offset="22%" stop-color="#fffbef" stop-opacity="0.68" />
-          <stop offset="48%" stop-color="#faf5e6" stop-opacity="0.24" />
+        <!-- Gentle top-right sunlight sheen complementing the native 8-bit SVG sky -->
+        <radialGradient id="sun-bloom" cx="0.88" cy="0.08" r="0.54">
+          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.52" />
+          <stop offset="32%" stop-color="#fffbef" stop-opacity="0.22" />
           <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
         </radialGradient>
 
-        <!-- Subtle left-sky cerulean enhancer (fades smoothly, zero seam) -->
-        <radialGradient id="sky-blue-left" cx="0.12" cy="0.06" r="0.52">
-          <stop offset="0%" stop-color="#58b0ec" stop-opacity="0.24" />
-          <stop offset="65%" stop-color="#9dd2f6" stop-opacity="0.07" />
-          <stop offset="100%" stop-color="#9dd2f6" stop-opacity="0" />
-        </radialGradient>
-
-        <!-- Subtle atmospheric mist separating mountain foot and far city -->
-        <linearGradient id="horizon-mist" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#d8e3f6" stop-opacity="0" />
-          <stop offset="50%" stop-color="#dfe8f7" stop-opacity="0.2" />
-          <stop offset="100%" stop-color="#dfe8f7" stop-opacity="0" />
-        </linearGradient>
-
-        <filter id="sun-haze-blur" x="-10%" y="-10%" width="120%" height="120%">
-          <feGaussianBlur stdDeviation="20" />
-        </filter>
-
         <filter id="title-shadow" x="-10%" y="-20%" width="120%" height="150%">
-          <feDropShadow dx="0" dy="2.5" stdDeviation="5.5" flood-color="#1c2c44" flood-opacity="0.46" />
+          <feDropShadow dx="0" dy="3.5" stdDeviation="7" flood-color="#1c2c44" flood-opacity="0.46" />
         </filter>
       </defs>
 
-      <!-- Atmospheric sunlight & sky color-grade (18.4s - 21.2s) -->
+      <!-- Subtle sunlight glow (18.6s - 21.2s) -->
       <g class="atmosphere-layer" pointer-events="none">
-        <rect x="0" y="0" width="1600" height="520" fill="url(#sky-blue-left)" />
-        <rect x="0" y="320" width="1600" height="145" fill="url(#horizon-mist)" />
         <rect
           x="0"
           y="0"
-          width="1600"
-          height="900"
+          width="2169"
+          height="1220"
           fill="url(#sun-bloom)"
-          style="mix-blend-mode: screen"
-        />
-        <polygon
-          points="1600,0 1100,0 750,510 1600,470"
-          fill="#fffdf0"
-          opacity="0.16"
-          filter="url(#sun-haze-blur)"
           style="mix-blend-mode: screen"
         />
       </g>
 
-      <!-- Stage 4: Typography matching original hello-world.jpg coordinates (21.2s - 24.2s) -->
+      <!-- Stage 4: Typography matching exact original hello-world.jpg coordinates (21.2s - 24.2s) -->
       <g class="typography-layer" filter="url(#title-shadow)">
         <text
-          x="800"
-          y="482"
+          x="1084.5"
+          y="654"
           text-anchor="middle"
           class="title-main"
           xml:space="preserve"
         >2027年 京都</text>
 
-        <text x="800" y="561" text-anchor="middle" class="title-sub">
+        <text x="1084.5" y="761" text-anchor="middle" class="title-sub">
           <tspan
             v-for="(ch, idx) in subtitleChars"
             :key="`sub-${idx}`"
@@ -165,7 +137,7 @@ const subtitleChars = '4FASS K09030523+350157'.split('')
 .sketch-host :deep(path) {
   fill: none;
   stroke: #1c222c;
-  stroke-width: 1.1;
+  stroke-width: 1.35;
   stroke-linecap: round;
   stroke-linejoin: round;
   stroke-dasharray: 102;
@@ -173,17 +145,17 @@ const subtitleChars = '4FASS K09030523+350157'.split('')
   opacity: 0;
 }
 
-/* Delicate lighter graphite lines for upper sky clouds & faint distant back mountains */
+/* Delicate lighter graphite lines for scattered upper clouds & faint back mountain contours */
 .sketch-host :deep(.band-0 path) {
   stroke: #56667c;
-  stroke-width: 0.85;
+  stroke-width: 1.05;
 }
 .sketch-host :deep(.band-1 path) {
   stroke: #344156;
-  stroke-width: 1.0;
+  stroke-width: 1.2;
 }
 
-/* Disjoint Cutout waves start completely transparent — NO harsh full-screen wipes */
+/* Disjoint Cutout waves start completely transparent — zero full-screen wipes */
 .rough-host :deep(.wave),
 .detail-host :deep(.wave) {
   opacity: 0;
@@ -195,7 +167,7 @@ const subtitleChars = '4FASS K09030523+350157'.split('')
 
 .title-main {
   font-family: 'Noto Sans JP', 'Hiragino Sans', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  font-size: 122px;
+  font-size: 165px;
   font-weight: 800;
   fill: #ffffff;
   letter-spacing: 0.03em;
@@ -204,7 +176,7 @@ const subtitleChars = '4FASS K09030523+350157'.split('')
 
 .title-sub {
   font-family: 'Space Grotesk', 'Noto Sans JP', 'Segoe UI', sans-serif;
-  font-size: 38.5px;
+  font-size: 52px;
   font-weight: 700;
   fill: #ffffff;
   letter-spacing: 0.075em;
@@ -218,7 +190,7 @@ const subtitleChars = '4FASS K09030523+350157'.split('')
 /* ACTIVE TIMELINE (~24.2s total)                            */
 /* Phase 1:  0.0s -  8.0s  Black-ink sketch (20 waves)       */
 /* Phase 2:  8.0s - 13.5s  Rough Cutout color blocking       */
-/* Phase 3: 13.5s - 21.2s  Hyper-fine Cutout anime painting  */
+/* Phase 3: 13.5s - 21.2s  Native 2169x1220 crisp detail SVG */
 /* Phase 4: 21.2s - 24.2s  Typography reveal                 */
 /* ========================================================= */
 
@@ -227,37 +199,31 @@ const subtitleChars = '4FASS K09030523+350157'.split('')
 }
 
 /* ---------- Phase 1: Black-ink sketch (5 depth bands x 4 left-to-right waves) ---------- */
-/* Band 0: Sky & scattered upper-left clouds */
 .is-playing .sketch-host :deep(.w-0-0 path) { animation: draw-ink 1.2s ease-out 0.1s forwards; }
 .is-playing .sketch-host :deep(.w-0-1 path) { animation: draw-ink 1.2s ease-out 0.4s forwards; }
 .is-playing .sketch-host :deep(.w-0-2 path) { animation: draw-ink 1.2s ease-out 0.7s forwards; }
 .is-playing .sketch-host :deep(.w-0-3 path) { animation: draw-ink 1.2s ease-out 1.0s forwards; }
 
-/* Band 1: Faint back mountains, main Higashiyama ridges & spires */
 .is-playing .sketch-host :deep(.w-1-0 path) { animation: draw-ink 1.3s ease-out 1.25s forwards; }
 .is-playing .sketch-host :deep(.w-1-1 path) { animation: draw-ink 1.3s ease-out 1.6s forwards; }
 .is-playing .sketch-host :deep(.w-1-2 path) { animation: draw-ink 1.3s ease-out 1.95s forwards; }
 .is-playing .sketch-host :deep(.w-1-3 path) { animation: draw-ink 1.3s ease-out 2.3s forwards; }
 
-/* Band 2: Kyoto cityscape & Kyoto Tower */
 .is-playing .sketch-host :deep(.w-2-0 path) { animation: draw-ink 1.6s ease-out 2.65s forwards; }
 .is-playing .sketch-host :deep(.w-2-1 path) { animation: draw-ink 1.6s ease-out 3.1s forwards; }
 .is-playing .sketch-host :deep(.w-2-2 path) { animation: draw-ink 1.6s ease-out 3.55s forwards; }
 .is-playing .sketch-host :deep(.w-2-3 path) { animation: draw-ink 1.6s ease-out 4.0s forwards; }
 
-/* Band 3: Midground lush tree belt & telecom tower */
 .is-playing .sketch-host :deep(.w-3-0 path) { animation: draw-ink 1.4s ease-out 4.65s forwards; }
 .is-playing .sketch-host :deep(.w-3-1 path) { animation: draw-ink 1.4s ease-out 5.05s forwards; }
 .is-playing .sketch-host :deep(.w-3-2 path) { animation: draw-ink 1.4s ease-out 5.45s forwards; }
 .is-playing .sketch-host :deep(.w-3-3 path) { animation: draw-ink 1.4s ease-out 5.85s forwards; }
 
-/* Band 4: Foreground tiled roofs, brown apartment & sunlit trees */
 .is-playing .sketch-host :deep(.w-4-0 path) { animation: draw-ink 1.45s ease-out 6.1s forwards; }
 .is-playing .sketch-host :deep(.w-4-1 path) { animation: draw-ink 1.45s ease-out 6.45s forwards; }
 .is-playing .sketch-host :deep(.w-4-2 path) { animation: draw-ink 1.45s ease-out 6.8s forwards; }
 .is-playing .sketch-host :deep(.w-4-3 path) { animation: draw-ink 1.45s ease-out 7.15s forwards; }
 
-/* Soften ink lines gently during Stage 3 so fine anime painting shines */
 .is-playing .sketch-host {
   animation: soften-ink 4.8s ease-in-out 14.8s forwards;
 }
@@ -288,7 +254,7 @@ const subtitleChars = '4FASS K09030523+350157'.split('')
 .is-playing .rough-host :deep(.w-4-2) { animation: fade-in 0.95s ease-out 12.41s forwards; }
 .is-playing .rough-host :deep(.w-4-3) { animation: fade-in 0.95s ease-out 12.64s forwards; }
 
-/* ---------- Phase 3: Hyper-fine anime vector detailing (13.5s - 21.2s) ---------- */
+/* ---------- Phase 3: Native 2169x1220 razor-sharp anime vector detailing (13.5s - 21.2s) ---------- */
 .is-playing .detail-host :deep(.w-0-0) { animation: fade-in 1.15s ease-out 13.5s forwards; }
 .is-playing .detail-host :deep(.w-0-1) { animation: fade-in 1.15s ease-out 13.8s forwards; }
 .is-playing .detail-host :deep(.w-0-2) { animation: fade-in 1.15s ease-out 14.1s forwards; }
@@ -329,18 +295,10 @@ const subtitleChars = '4FASS K09030523+350157'.split('')
 
 /* ---------- Keyframes ---------- */
 @keyframes guide-pulse {
-  0% {
-    opacity: 0;
-  }
-  18% {
-    opacity: 0.38;
-  }
-  70% {
-    opacity: 0.2;
-  }
-  100% {
-    opacity: 0;
-  }
+  0% { opacity: 0; }
+  18% { opacity: 0.38; }
+  70% { opacity: 0.2; }
+  100% { opacity: 0; }
 }
 
 @keyframes draw-ink {
@@ -355,28 +313,20 @@ const subtitleChars = '4FASS K09030523+350157'.split('')
 }
 
 @keyframes soften-ink {
-  0% {
-    opacity: 0.92;
-  }
-  100% {
-    opacity: 0.04;
-  }
+  0% { opacity: 0.92; }
+  100% { opacity: 0.03; }
 }
 
 @keyframes fade-in {
-  0% {
-    opacity: 0;
-  }
-  100% {
-    opacity: 1;
-  }
+  0% { opacity: 0; }
+  100% { opacity: 1; }
 }
 
 @keyframes title-emerge {
   0% {
     opacity: 0;
     letter-spacing: 0.14em;
-    transform: translateY(10px);
+    transform: translateY(14px);
   }
   100% {
     opacity: 1;
