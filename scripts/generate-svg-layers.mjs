@@ -282,54 +282,12 @@ function buildCutoutGroupedSvg(paths, srcW, srcH, mode) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice">\n${inner}\n</svg>`
 }
 
-// Wrap exact-order Hierarchical.Stacked SVG cleanly with a smooth 20-zone feathered reveal <mask>
-// so we preserve 100% of vtracer's ultra-dense hierarchical layers (10x detail!) with ZERO full-screen wipe!
-function buildMaskedDetailSvg(rawSvg) {
-  // Extract inner <path .../> content directly without altering painter's order
+// Output clean standalone Hierarchical.Stacked SVG (no heavy per-frame live <mask> filter!)
+// so the browser can GPU-decode all 61k+ paths once and composite band reveals at locked 60fps.
+function buildStandaloneDetailSvg(rawSvg) {
   const innerMatch = rawSvg.match(/<svg[^>]*>([\s\S]*)<\/svg>/)
   const innerPaths = innerMatch ? innerMatch[1].trim() : ''
-
-  // Build 20 feathered mask tiles (5 depth rows x 4 horizontal columns) with outer edge bleed
-  // so feGaussianBlur NEVER darkens or softens the canvas borders, and each tile sweeps left-to-right!
-  const rowBounds = [
-    [-80, 295],
-    [265, 520],
-    [490, 865],
-    [835, 1010],
-    [980, H + 80],
-  ]
-  const colW = W / 4
-  const padX = 56
-
-  const maskTiles = []
-  for (let r = 0; r < 5; r++) {
-    const [y0, y1] = rowBounds[r]
-    for (let c = 0; c < 4; c++) {
-      const x = c === 0 ? -80 : Math.round(c * colW - padX)
-      const xEnd = c === 3 ? W + 80 : Math.round((c + 1) * colW + padX)
-      const w = xEnd - x
-      maskTiles.push(
-        `<rect class="d-tile dt-${r}-${c}" x="${x}" y="${y0}" width="${w}" height="${y1 - y0}" fill="#ffffff"/>`
-      )
-    }
-  }
-
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice">
-<defs>
-  <filter id="mask-feather" x="-10%" y="-10%" width="120%" height="120%">
-    <feGaussianBlur stdDeviation="22"/>
-  </filter>
-  <mask id="detail-reveal-mask" maskUnits="userSpaceOnUse">
-    <rect x="-80" y="-80" width="${W + 160}" height="${H + 160}" fill="#000000"/>
-    <g filter="url(#mask-feather)">
-      ${maskTiles.join('\n      ')}
-    </g>
-  </mask>
-</defs>
-<g mask="url(#detail-reveal-mask)">
-${innerPaths}
-</g>
-</svg>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice">\n${innerPaths}\n</svg>`
 }
 
 async function main() {
@@ -436,7 +394,7 @@ async function main() {
   })
 
   const pathCount = (detailRawSvg.match(/<path\s/g) || []).length
-  const detailSvg = buildMaskedDetailSvg(detailRawSvg)
+  const detailSvg = buildStandaloneDetailSvg(detailRawSvg)
   fs.writeFileSync(path.join(OUT_DIR, 'detail.svg'), detailSvg)
   console.log(
     `   detail.svg: ${pathCount} paths, ${(detailSvg.length / 1024 / 1024).toFixed(2)} MB`
