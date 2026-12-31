@@ -118,6 +118,8 @@ onBeforeUnmount(() => {
         aria-live="polite"
       >
         <div class="rotate-card">
+          <p class="rotate-kaomoji" aria-hidden="true">૮₍ ˃ ⌑ ˂ഃ ₎ა</p>
+
           <svg
             class="rotate-icon"
             viewBox="0 0 64 64"
@@ -203,6 +205,14 @@ onBeforeUnmount(() => {
   max-width: 300px;
 }
 
+.rotate-kaomoji {
+  font-size: 22px;
+  line-height: 1.2;
+  color: #334155;
+  margin-bottom: 12px;
+  letter-spacing: 0.02em;
+}
+
 .rotate-icon {
   width: 72px;
   height: 72px;
@@ -259,7 +269,7 @@ onBeforeUnmount(() => {
   }
   48%,
   72% {
-    transform: rotate(-90deg);
+    transform: rotate(90deg);
   }
   92%,
   100% {
