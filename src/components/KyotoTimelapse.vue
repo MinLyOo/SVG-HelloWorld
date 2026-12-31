@@ -155,9 +155,9 @@ const subtitleChars = '4FASS K09030523+350157'.split('')
   stroke-width: 1.2;
 }
 
-/* Disjoint Cutout waves start completely transparent — zero full-screen wipes */
+/* Disjoint Cutout rough waves & feathered detail mask tiles start hidden — zero full-screen wipes */
 .rough-host :deep(.wave),
-.detail-host :deep(.wave) {
+.detail-host :deep(.d-tile) {
   opacity: 0;
 }
 
@@ -254,31 +254,31 @@ const subtitleChars = '4FASS K09030523+350157'.split('')
 .is-playing .rough-host :deep(.w-4-2) { animation: fade-in 0.95s ease-out 12.41s forwards; }
 .is-playing .rough-host :deep(.w-4-3) { animation: fade-in 0.95s ease-out 12.64s forwards; }
 
-/* ---------- Phase 3: Native 2169x1220 razor-sharp anime vector detailing (13.5s - 21.2s) ---------- */
-.is-playing .detail-host :deep(.w-0-0) { animation: fade-in 1.15s ease-out 13.5s forwards; }
-.is-playing .detail-host :deep(.w-0-1) { animation: fade-in 1.15s ease-out 13.8s forwards; }
-.is-playing .detail-host :deep(.w-0-2) { animation: fade-in 1.15s ease-out 14.1s forwards; }
-.is-playing .detail-host :deep(.w-0-3) { animation: fade-in 1.15s ease-out 14.4s forwards; }
+/* ---------- Phase 3: 52,555-path 2169x1220 Hierarchical.Stacked detail SVG via 20 feathered mask tiles (13.5s - 21.2s) ---------- */
+.is-playing .detail-host :deep(.dt-0-0) { animation: fade-in 1.15s ease-out 13.5s forwards; }
+.is-playing .detail-host :deep(.dt-0-1) { animation: fade-in 1.15s ease-out 13.8s forwards; }
+.is-playing .detail-host :deep(.dt-0-2) { animation: fade-in 1.15s ease-out 14.1s forwards; }
+.is-playing .detail-host :deep(.dt-0-3) { animation: fade-in 1.15s ease-out 14.4s forwards; }
 
-.is-playing .detail-host :deep(.w-1-0) { animation: fade-in 1.2s ease-out 14.8s forwards; }
-.is-playing .detail-host :deep(.w-1-1) { animation: fade-in 1.2s ease-out 15.1s forwards; }
-.is-playing .detail-host :deep(.w-1-2) { animation: fade-in 1.2s ease-out 15.4s forwards; }
-.is-playing .detail-host :deep(.w-1-3) { animation: fade-in 1.2s ease-out 15.7s forwards; }
+.is-playing .detail-host :deep(.dt-1-0) { animation: fade-in 1.2s ease-out 14.8s forwards; }
+.is-playing .detail-host :deep(.dt-1-1) { animation: fade-in 1.2s ease-out 15.1s forwards; }
+.is-playing .detail-host :deep(.dt-1-2) { animation: fade-in 1.2s ease-out 15.4s forwards; }
+.is-playing .detail-host :deep(.dt-1-3) { animation: fade-in 1.2s ease-out 15.7s forwards; }
 
-.is-playing .detail-host :deep(.w-2-0) { animation: fade-in 1.3s ease-out 16.1s forwards; }
-.is-playing .detail-host :deep(.w-2-1) { animation: fade-in 1.3s ease-out 16.45s forwards; }
-.is-playing .detail-host :deep(.w-2-2) { animation: fade-in 1.3s ease-out 16.8s forwards; }
-.is-playing .detail-host :deep(.w-2-3) { animation: fade-in 1.3s ease-out 17.15s forwards; }
+.is-playing .detail-host :deep(.dt-2-0) { animation: fade-in 1.3s ease-out 16.1s forwards; }
+.is-playing .detail-host :deep(.dt-2-1) { animation: fade-in 1.3s ease-out 16.45s forwards; }
+.is-playing .detail-host :deep(.dt-2-2) { animation: fade-in 1.3s ease-out 16.8s forwards; }
+.is-playing .detail-host :deep(.dt-2-3) { animation: fade-in 1.3s ease-out 17.15s forwards; }
 
-.is-playing .detail-host :deep(.w-3-0) { animation: fade-in 1.2s ease-out 17.65s forwards; }
-.is-playing .detail-host :deep(.w-3-1) { animation: fade-in 1.2s ease-out 17.95s forwards; }
-.is-playing .detail-host :deep(.w-3-2) { animation: fade-in 1.2s ease-out 18.25s forwards; }
-.is-playing .detail-host :deep(.w-3-3) { animation: fade-in 1.2s ease-out 18.55s forwards; }
+.is-playing .detail-host :deep(.dt-3-0) { animation: fade-in 1.2s ease-out 17.65s forwards; }
+.is-playing .detail-host :deep(.dt-3-1) { animation: fade-in 1.2s ease-out 17.95s forwards; }
+.is-playing .detail-host :deep(.dt-3-2) { animation: fade-in 1.2s ease-out 18.25s forwards; }
+.is-playing .detail-host :deep(.dt-3-3) { animation: fade-in 1.2s ease-out 18.55s forwards; }
 
-.is-playing .detail-host :deep(.w-4-0) { animation: fade-in 1.25s ease-out 18.95s forwards; }
-.is-playing .detail-host :deep(.w-4-1) { animation: fade-in 1.25s ease-out 19.28s forwards; }
-.is-playing .detail-host :deep(.w-4-2) { animation: fade-in 1.25s ease-out 19.61s forwards; }
-.is-playing .detail-host :deep(.w-4-3) { animation: fade-in 1.25s ease-out 19.94s forwards; }
+.is-playing .detail-host :deep(.dt-4-0) { animation: fade-in 1.25s ease-out 18.95s forwards; }
+.is-playing .detail-host :deep(.dt-4-1) { animation: fade-in 1.25s ease-out 19.28s forwards; }
+.is-playing .detail-host :deep(.dt-4-2) { animation: fade-in 1.25s ease-out 19.61s forwards; }
+.is-playing .detail-host :deep(.dt-4-3) { animation: fade-in 1.25s ease-out 19.94s forwards; }
 
 .is-playing .atmosphere-layer {
   animation: fade-in 2.6s ease-out 18.6s forwards;

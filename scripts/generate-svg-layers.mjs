@@ -17,7 +17,7 @@ const SCRATCH_DIR =
 fs.mkdirSync(OUT_DIR, { recursive: true })
 fs.mkdirSync(SCRATCH_DIR, { recursive: true })
 
-// Full native resolution of images/hello-world.jpg!
+// Full native resolution of images/hello-world.jpg
 const W = 2169
 const H = 1220
 
@@ -54,7 +54,6 @@ async function prepareCleanImage() {
   const buf = Buffer.from(data)
   const mask = new Uint8Array(W * H)
 
-  // Exact text bounding boxes in native 2169x1220 coordinates
   const boxes = [
     { name: 'title', x0: 508, x1: 1665, y0: 464, y1: 688, lumThresh: 204, satMax: 44 },
     { name: 'subtitle', x0: 657, x1: 1512, y0: 698, y1: 784, lumThresh: 200, satMax: 46 },
@@ -142,19 +141,18 @@ async function prepareCleanImage() {
   return { cleanPng }
 }
 
-// Step 2: Native 2169x1220 fine black-ink edge map (capturing building windows, faint back mountains & mountain shading contours)
+// Step 2: Native 2169x1220 ultra-detailed black-ink edge map
 async function buildSketchEdgePng(cleanPng) {
   const { data } = await sharp(cleanPng)
     .grayscale()
-    .blur(0.55)
+    .blur(0.4)
     .raw()
     .toBuffer({ resolveWithObject: true })
 
   const edges = Buffer.alloc(W * H * 3, 255)
 
   for (let y = 1; y < H - 1; y++) {
-    // Sky/scattered clouds: 8.5 | Back & main mountains + valley contours: 6.5 | City buildings & windows: 18 | Trees: 20
-    const thresh = y < 275 ? 8.5 : y < 500 ? 6.5 : y < 850 ? 18 : 20
+    const thresh = y < 275 ? 7.5 : y < 500 ? 5.2 : y < 850 ? 13.5 : 15.5
 
     for (let x = 1; x < W - 1; x++) {
       const tl = data[(y - 1) * W + (x - 1)]
@@ -234,7 +232,7 @@ function extractPaths(svgText, srcW, srcH) {
   return paths
 }
 
-// Build non-overlapping Cutout SVG grouped cleanly into 5 depth bands x 4 horizontal waves
+// Grouped Cutout builder for Stage 1 (sketch) and Stage 2 (rough)
 function buildCutoutGroupedSvg(paths, srcW, srcH, mode) {
   const bands = Array.from({ length: 5 }, () => [[], [], [], []])
 
@@ -252,7 +250,6 @@ function buildCutoutGroupedSvg(paths, srcW, srcH, mode) {
   const scaleX = (W / srcW).toFixed(4)
   const scaleY = (H / srcH).toFixed(4)
   const needsScale = srcW !== W || srcH !== H
-
   const groupIds = ['band-sky', 'band-mountains', 'band-city', 'band-trees', 'band-foreground']
 
   const groupsXml = bands
@@ -265,57 +262,92 @@ function buildCutoutGroupedSvg(paths, srcW, srcH, mode) {
               if (mode === 'sketch') {
                 return `<path d="${p.d}"${tAttr} pathLength="100"/>`
               }
-              return `<path d="${p.d}" fill="${p.fill}" stroke="${p.fill}" stroke-width="0.65" stroke-linejoin="round"${tAttr}/>`
+              return `<path d="${p.d}" fill="${p.fill}" stroke="${p.fill}"${tAttr}/>`
             })
-            .join('\n')
-          return `<g class="wave w-${bIdx}-${wIdx}">\n${items}\n</g>`
+            .join('')
+          return `<g class="wave w-${bIdx}-${wIdx}">${items}</g>`
         })
         .join('\n')
-
-      // Soften sky clouds for airy scattered look; subtle soft blend on mountains so light/shadow gradations feel painted;
-      // ZERO blur on city/buildings/trees so every single window and leaf is razor-sharp!
-      const filterAttr =
-        mode === 'detail' && bIdx === 0
-          ? ' filter="url(#soft-sky-clouds)"'
-          : mode === 'detail' && bIdx === 1
-            ? ' filter="url(#soft-mountain-shade)"'
-            : ''
-      return `<g id="${groupIds[bIdx]}" class="svg-band band-${bIdx}"${filterAttr}>\n${wavesXml}\n</g>`
+      return `<g id="${groupIds[bIdx]}" class="svg-band band-${bIdx}">\n${wavesXml}\n</g>`
     })
     .join('\n')
 
-  const defsXml =
-    mode === 'detail'
-      ? `<defs>
-<filter id="soft-sky-clouds" x="-2%" y="-2%" width="104%" height="104%"><feGaussianBlur stdDeviation="1.6"/></filter>
-<filter id="soft-mountain-shade" x="-1%" y="-1%" width="102%" height="102%"><feGaussianBlur stdDeviation="0.65"/></filter>
-</defs>\n`
-      : ''
+  const strokeWrapStart = mode === 'sketch' ? '' : '<g stroke-width="0.6" stroke-linejoin="round">\n'
+  const strokeWrapEnd = mode === 'sketch' ? '' : '\n</g>'
 
   const inner = needsScale
-    ? `<g transform="scale(${scaleX},${scaleY})">\n${groupsXml}\n</g>`
-    : groupsXml
+    ? `<g transform="scale(${scaleX},${scaleY})">\n${strokeWrapStart}${groupsXml}${strokeWrapEnd}\n</g>`
+    : `${strokeWrapStart}${groupsXml}${strokeWrapEnd}`
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice">\n${defsXml}${inner}\n</svg>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice">\n${inner}\n</svg>`
+}
+
+// Wrap exact-order Hierarchical.Stacked SVG cleanly with a smooth 20-zone feathered reveal <mask>
+// so we preserve 100% of vtracer's ultra-dense hierarchical layers (10x detail!) with ZERO full-screen wipe!
+function buildMaskedDetailSvg(rawSvg) {
+  // Extract inner <path .../> content directly without altering painter's order
+  const innerMatch = rawSvg.match(/<svg[^>]*>([\s\S]*)<\/svg>/)
+  const innerPaths = innerMatch ? innerMatch[1].trim() : ''
+
+  // Build 20 feathered mask tiles (5 depth rows x 4 horizontal columns)
+  // Row boundaries match the 5 scene depth bands: Sky, Mountains, City, Mid Trees, Foreground
+  const rowBounds = [
+    [0, 290],
+    [265, 515],
+    [490, 860],
+    [835, 1005],
+    [980, 1220],
+  ]
+  const colW = W / 4
+  const padX = 48
+
+  const maskTiles = []
+  for (let r = 0; r < 5; r++) {
+    const [y0, y1] = rowBounds[r]
+    for (let c = 0; c < 4; c++) {
+      const x = Math.max(0, Math.round(c * colW - padX))
+      const w = Math.min(W - x, Math.round(colW + padX * 2))
+      maskTiles.push(
+        `<rect class="d-tile dt-${r}-${c}" x="${x}" y="${y0}" width="${w}" height="${y1 - y0}" fill="#ffffff"/>`
+      )
+    }
+  }
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice">
+<defs>
+  <filter id="mask-feather" x="-10%" y="-10%" width="120%" height="120%">
+    <feGaussianBlur stdDeviation="24"/>
+  </filter>
+  <mask id="detail-reveal-mask" maskUnits="userSpaceOnUse">
+    <rect x="0" y="0" width="${W}" height="${H}" fill="#000000"/>
+    <g filter="url(#mask-feather)">
+      ${maskTiles.join('\n      ')}
+    </g>
+  </mask>
+</defs>
+<g mask="url(#detail-reveal-mask)">
+${innerPaths}
+</g>
+</svg>`
 }
 
 async function main() {
   console.log(`1. Preparing native ${W}x${H} clean inpainted image...`)
   const { cleanPng } = await prepareCleanImage()
 
-  console.log('2. Generating Stage 1: Native 2169x1220 fine black-ink sketch SVG...')
+  console.log('2. Generating Stage 1: Ultra-detailed 2169x1220 black-ink sketch SVG...')
   const edgePng = await buildSketchEdgePng(cleanPng)
   const sketchRawSvg = await vectorize(edgePng, {
     colorMode: ColorMode.Binary,
     hierarchical: Hierarchical.Stacked,
-    filterSpeckle: 4,
+    filterSpeckle: 2,
     colorPrecision: 6,
     layerDifference: 16,
     mode: PathSimplifyMode.Polygon,
-    cornerThreshold: 50,
-    lengthThreshold: 3.0,
+    cornerThreshold: 40,
+    lengthThreshold: 2.0,
     maxIterations: 8,
-    spliceThreshold: 45,
+    spliceThreshold: 40,
     pathPrecision: 0,
   })
   const sketchPaths = extractPaths(sketchRawSvg, W, H)
@@ -354,48 +386,46 @@ async function main() {
     `   rough.svg: ${roughPaths.length} paths, ${(roughSvg.length / 1024).toFixed(1)} KB`
   )
 
-  console.log(`4. Generating Stage 3: Native ${W}x${H} razor-sharp Polygon Cutout detail SVG...`)
-  // Crisp micro-contrast sharpen so every building window, balcony, and mountain shadow registers distinctly!
+  console.log(`4. Generating Stage 3: 10x ULTRA-FINE Hierarchical.Stacked native ${W}x${H} detail SVG...`)
   const detailPng = await sharp(cleanPng)
-    .sharpen({ sigma: 0.75, m1: 1.0, m2: 1.8 })
+    .sharpen({ sigma: 0.5, m1: 0.8, m2: 1.4 })
     .png()
     .toBuffer()
 
   const detailRawSvg = await vectorize(detailPng, {
     colorMode: ColorMode.Color,
-    hierarchical: Hierarchical.Cutout,
+    hierarchical: Hierarchical.Stacked,
     filterSpeckle: 1,
     colorPrecision: 8,
     layerDifference: 4,
     mode: PathSimplifyMode.Polygon,
-    cornerThreshold: 30,
-    lengthThreshold: 1.5,
-    maxIterations: 10,
-    spliceThreshold: 30,
+    cornerThreshold: 25,
+    lengthThreshold: 1.0,
+    maxIterations: 12,
+    spliceThreshold: 25,
     pathPrecision: 0,
   })
-  const detailPaths = extractPaths(detailRawSvg, W, H)
-  const detailSvg = buildCutoutGroupedSvg(detailPaths, W, H, 'detail')
+
+  const pathCount = (detailRawSvg.match(/<path\s/g) || []).length
+  const detailSvg = buildMaskedDetailSvg(detailRawSvg)
   fs.writeFileSync(path.join(OUT_DIR, 'detail.svg'), detailSvg)
   console.log(
-    `   detail.svg: ${detailPaths.length} paths, ${(detailSvg.length / 1024).toFixed(1)} KB`
+    `   detail.svg: ${pathCount} paths, ${(detailSvg.length / 1024 / 1024).toFixed(2)} MB`
   )
 
-  // Render full preview + 1:1 zoomed crops of buildings & back mountains for visual QA!
-  const fullPreview = await sharp(Buffer.from(detailSvg)).resize(1600, 900).png().toBuffer()
-  await fs.promises.writeFile(path.join(SCRATCH_DIR, 'preview_native_full.png'), fullPreview)
+  // Render full preview + 1:1 zoomed crops from raw unmasked detail SVG for visual QA
+  const fullPreview = await sharp(Buffer.from(detailRawSvg)).resize(1600, 900).png().toBuffer()
+  await fs.promises.writeFile(path.join(SCRATCH_DIR, 'preview_stacked10x_full.png'), fullPreview)
 
-  // Zoomed 1:1 crop of midground buildings (windows check!)
   await sharp(fullPreview)
     .extract({ left: 120, top: 430, width: 640, height: 280 })
     .png()
-    .toFile(path.join(SCRATCH_DIR, 'crop_buildings.png'))
+    .toFile(path.join(SCRATCH_DIR, 'crop_stacked10x_buildings.png'))
 
-  // Zoomed 1:1 crop of back & main mountains (light/shadow check!)
   await sharp(fullPreview)
     .extract({ left: 260, top: 150, width: 900, height: 260 })
     .png()
-    .toFile(path.join(SCRATCH_DIR, 'crop_mountains.png'))
+    .toFile(path.join(SCRATCH_DIR, 'crop_stacked10x_mountains.png'))
 
   console.log('Done!')
 }
