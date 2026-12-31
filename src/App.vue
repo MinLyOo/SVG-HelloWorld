@@ -167,6 +167,7 @@ onBeforeUnmount(() => {
           <p class="rotate-sub">
             {{ assetsReady ? '请旋转手机至横屏，画面将自动开始绘制' : '正在加载画作资源，旋转至横屏即可开始' }}
           </p>
+          <p class="rotate-tip">Tip：使用电脑端访问可获得最佳画质与细节体验</p>
         </div>
       </div>
     </Transition>
@@ -228,6 +229,17 @@ onBeforeUnmount(() => {
   font-size: 13px;
   line-height: 1.6;
   color: #64748b;
+}
+
+.rotate-tip {
+  margin-top: 16px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(92, 130, 196, 0.08);
+  font-family: 'Noto Sans JP', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #6b7d99;
 }
 
 .prompt-fade-enter-active,
