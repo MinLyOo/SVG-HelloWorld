@@ -345,6 +345,36 @@ async function main() {
     `   rough.svg: ${roughPaths.length} paths, ${(roughSvg.length / 1024).toFixed(1)} KB`
   )
 
+  console.log('3.5. Generating Round 2: Mid-detail shaping SVG...')
+  const midW = 1024
+  const midH = 576
+  const midPng = await sharp(cleanPng)
+    .resize(midW, midH, { kernel: 'lanczos3' })
+    .median(2)
+    .png()
+    .toBuffer()
+
+  const midRawSvg = await vectorize(midPng, {
+    colorMode: ColorMode.Color,
+    hierarchical: Hierarchical.Stacked,
+    filterSpeckle: 6,
+    colorPrecision: 6,
+    layerDifference: 14,
+    mode: PathSimplifyMode.Spline,
+    cornerThreshold: 55,
+    lengthThreshold: 3.5,
+    maxIterations: 8,
+    spliceThreshold: 45,
+    pathPrecision: 1,
+  })
+  const midPathCount = (midRawSvg.match(/<path\s/g) || []).length
+  const midInnerMatch = midRawSvg.match(/<svg[^>]*>([\s\S]*)<\/svg>/)
+  const midSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${midW} ${midH}" preserveAspectRatio="xMidYMid slice">\n${midInnerMatch ? midInnerMatch[1].trim() : ''}\n</svg>`
+  fs.writeFileSync(path.join(OUT_DIR, 'mid.svg'), midSvg)
+  console.log(
+    `   mid.svg: ${midPathCount} paths, ${(midSvg.length / 1024).toFixed(1)} KB`
+  )
+
   console.log(`4. Generating Stage 3: 10x ULTRA-FINE Hierarchical.Stacked native ${W}x${H} detail SVG...`)
   // Enhance crisp local clarity specifically on the back mountains (y: 200..540) so ridges & foliage shading are sharp, never blurry!
   const baseRaw = await sharp(cleanPng).removeAlpha().raw().toBuffer()

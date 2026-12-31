@@ -5,6 +5,7 @@ import KyotoTimelapse from './components/KyotoTimelapse.vue'
 const playing = ref(false)
 const sketchMarkup = ref('')
 const roughImage = ref<HTMLImageElement | null>(null)
+const midImage = ref<HTMLImageElement | null>(null)
 const detailImage = ref<HTMLImageElement | null>(null)
 
 async function loadSvgText(url: string): Promise<string> {
@@ -13,7 +14,6 @@ async function loadSvgText(url: string): Promise<string> {
   return res.text()
 }
 
-// Preload AND decode pure SVG vector assets before starting animation
 async function loadDecodedSvgImage(url: string): Promise<HTMLImageElement> {
   const img = new Image()
   img.decoding = 'async'
@@ -34,21 +34,22 @@ onMounted(async () => {
     document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()
   const fontTimeout = new Promise((resolve) => setTimeout(resolve, 1400))
 
-  // Cache & decode all three pure SVG layers and web fonts before launching the time-lapse
-  const [sketch, rough, detail] = await Promise.all([
+  // Cache & decode all pure SVG layers (sketch + 3 coloring rounds) and fonts before playback
+  const [sketch, rough, mid, detail] = await Promise.all([
     loadSvgText('/svg/sketch.svg'),
     loadDecodedSvgImage('/svg/rough.svg'),
+    loadDecodedSvgImage('/svg/mid.svg'),
     loadDecodedSvgImage('/svg/detail.svg'),
     Promise.race([fontsReady, fontTimeout]),
   ])
 
   sketchMarkup.value = sketch
   roughImage.value = rough
+  midImage.value = mid
   detailImage.value = detail
 
   await nextTick()
 
-  // Wait two frames so initial warm paper & pre-rendered offscreen buffers are settled cleanly
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {
       playing.value = true
@@ -63,6 +64,7 @@ onMounted(async () => {
       :playing="playing"
       :sketch-markup="sketchMarkup"
       :rough-image="roughImage"
+      :mid-image="midImage"
       :detail-image="detailImage"
     />
   </main>

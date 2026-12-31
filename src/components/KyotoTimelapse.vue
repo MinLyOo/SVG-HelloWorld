@@ -5,6 +5,7 @@ const props = defineProps<{
   playing: boolean
   sketchMarkup: string
   roughImage: HTMLImageElement | null
+  midImage: HTMLImageElement | null
   detailImage: HTMLImageElement | null
 }>()
 
@@ -129,26 +130,33 @@ function stampSoftDab(
 
 let rafId = 0
 let roughBuf: HTMLCanvasElement | null = null
+let midBuf: HTMLCanvasElement | null = null
 let detailBuf: HTMLCanvasElement | null = null
 let roughMask: HTMLCanvasElement | null = null
+let midMask: HTMLCanvasElement | null = null
 let detailMask: HTMLCanvasElement | null = null
 let workLayer: HTMLCanvasElement | null = null
 let animStartMs = 0
 let paintingFinished = false
 
-// Stage 2 (Rough): 8.0s -> 15.5s (7.5s, 22x12 = 264 fine painterly dabs)
-// Stage 3 (Detail): 15.5s -> 25.5s (10.0s, 30x16 = 480 ultra-fine painterly dabs)
-const STAGE2_START = 8.0
-const STAGE2_END = 15.5
-const STAGE3_START = 15.5
-const STAGE3_END = 25.5
+// 3-Round Progressive Coloring (total 17.5s, silky 60fps):
+// Round 1 (Rough base wash):     8.0s -> 13.5s (5.5s, 18x10 = 180 soft brush dabs)
+// Round 2 (Mid-detail shaping): 13.5s -> 19.5s (6.0s, 24x14 = 336 medium brush dabs)
+// Round 3 (61k-path fine art):  19.5s -> 25.5s (6.0s, 30x16 = 480 ultra-fine brush dabs)
+const R1_START = 8.0
+const R1_END = 13.5
+const R2_START = 13.5
+const R2_END = 19.5
+const R3_START = 19.5
+const R3_END = 25.5
 
 let roughDabs: BrushDab[] = []
+let midDabs: BrushDab[] = []
 let detailDabs: BrushDab[] = []
 
 function initBuffers() {
   const display = paintCanvasRef.value
-  if (!display || !props.roughImage || !props.detailImage) return
+  if (!display || !props.roughImage || !props.midImage || !props.detailImage) return
 
   const dpr = Math.min(window.devicePixelRatio || 1, 2)
   const cw = Math.round(window.innerWidth * dpr)
@@ -160,14 +168,17 @@ function initBuffers() {
   roughBuf = document.createElement('canvas')
   roughBuf.width = cw
   roughBuf.height = ch
-  const rCtx = roughBuf.getContext('2d')!
-  drawImageCover(rCtx, props.roughImage, cw, ch)
+  drawImageCover(roughBuf.getContext('2d')!, props.roughImage, cw, ch)
+
+  midBuf = document.createElement('canvas')
+  midBuf.width = cw
+  midBuf.height = ch
+  drawImageCover(midBuf.getContext('2d')!, props.midImage, cw, ch)
 
   detailBuf = document.createElement('canvas')
   detailBuf.width = cw
   detailBuf.height = ch
-  const dCtx = detailBuf.getContext('2d')!
-  drawImageCover(dCtx, props.detailImage, cw, ch)
+  drawImageCover(detailBuf.getContext('2d')!, props.detailImage, cw, ch)
 
   // Half-resolution soft brush masks for feather-light GPU/CPU cost
   const mw = Math.max(320, Math.round(cw * 0.5))
@@ -177,6 +188,10 @@ function initBuffers() {
   roughMask.width = mw
   roughMask.height = mh
 
+  midMask = document.createElement('canvas')
+  midMask.width = mw
+  midMask.height = mh
+
   detailMask = document.createElement('canvas')
   detailMask.width = mw
   detailMask.height = mh
@@ -185,7 +200,6 @@ function initBuffers() {
   workLayer.width = cw
   workLayer.height = ch
 
-  // If already finished (e.g. window resize after animation completes), draw full detail immediately
   if (paintingFinished) {
     const out = display.getContext('2d')!
     out.clearRect(0, 0, cw, ch)
@@ -193,62 +207,81 @@ function initBuffers() {
   }
 }
 
+function updateMaskDabs(
+  maskCanvas: HTMLCanvasElement,
+  dabs: BrushDab[],
+  elapsed: number,
+  endTime: number,
+  nextStart: number
+): boolean {
+  const ctx = maskCanvas.getContext('2d')!
+  const mw = maskCanvas.width
+  const mh = maskCanvas.height
+  let dirty = false
+
+  if (elapsed <= endTime + 0.55) {
+    for (let i = 0; i < dabs.length; i++) {
+      const dab = dabs[i]
+      if (dab.done || elapsed < dab.startTime) continue
+      const p = Math.min(1, (elapsed - dab.startTime) / dab.duration)
+      stampSoftDab(ctx, mw, mh, dab, 0.25 + p * 0.48)
+      dirty = true
+      if (p >= 1) {
+        stampSoftDab(ctx, mw, mh, dab, 1.0)
+        dab.done = true
+      }
+    }
+  } else if (elapsed > endTime + 0.55 && elapsed < nextStart + 0.25) {
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, mw, mh)
+    dirty = true
+  }
+  return dirty
+}
+
+function compositeLayer(
+  out: CanvasRenderingContext2D,
+  work: HTMLCanvasElement,
+  mask: HTMLCanvasElement,
+  src: HTMLCanvasElement,
+  cw: number,
+  ch: number
+) {
+  const wCtx = work.getContext('2d')!
+  wCtx.globalCompositeOperation = 'source-over'
+  wCtx.clearRect(0, 0, cw, ch)
+  wCtx.drawImage(mask, 0, 0, cw, ch)
+  wCtx.globalCompositeOperation = 'source-in'
+  wCtx.drawImage(src, 0, 0)
+  out.drawImage(work, 0, 0)
+}
+
 function renderFrame(now: number) {
   const display = paintCanvasRef.value
-  if (!display || !roughBuf || !detailBuf || !roughMask || !detailMask || !workLayer) return
+  if (
+    !display ||
+    !roughBuf ||
+    !midBuf ||
+    !detailBuf ||
+    !roughMask ||
+    !midMask ||
+    !detailMask ||
+    !workLayer
+  ) {
+    return
+  }
 
   const elapsed = (now - animStartMs) / 1000
   const cw = display.width
   const ch = display.height
-  const mw = roughMask.width
-  const mh = roughMask.height
 
-  // Stage 1 (0s -> 8.0s): canvas stays transparent while pure SVG black lines draw
-  if (elapsed < STAGE2_START) {
+  if (elapsed < R1_START) {
     rafId = requestAnimationFrame(renderFrame)
     return
   }
 
-  let dirty = false
-
-  // Update Stage 2 (Rough coloring) soft brush mask
-  const rmCtx = roughMask.getContext('2d')!
-  if (elapsed >= STAGE2_START && elapsed <= STAGE2_END + 0.6) {
-    for (let i = 0; i < roughDabs.length; i++) {
-      const dab = roughDabs[i]
-      if (dab.done || elapsed < dab.startTime) continue
-      const p = Math.min(1, (elapsed - dab.startTime) / dab.duration)
-      stampSoftDab(rmCtx, mw, mh, dab, 0.24 + p * 0.45)
-      dirty = true
-      if (p >= 1) {
-        stampSoftDab(rmCtx, mw, mh, dab, 1.0)
-        dab.done = true
-      }
-    }
-  } else if (elapsed > STAGE2_END + 0.6 && elapsed < STAGE3_START + 0.2) {
-    rmCtx.fillStyle = '#ffffff'
-    rmCtx.fillRect(0, 0, mw, mh)
-    dirty = true
-  }
-
-  // Update Stage 3 (Fine detailed coloring) soft brush mask
-  const dmCtx = detailMask.getContext('2d')!
-  if (elapsed >= STAGE3_START && elapsed <= STAGE3_END + 0.4) {
-    for (let i = 0; i < detailDabs.length; i++) {
-      const dab = detailDabs[i]
-      if (dab.done || elapsed < dab.startTime) continue
-      const p = Math.min(1, (elapsed - dab.startTime) / dab.duration)
-      stampSoftDab(dmCtx, mw, mh, dab, 0.26 + p * 0.48)
-      dirty = true
-      if (p >= 1) {
-        stampSoftDab(dmCtx, mw, mh, dab, 1.0)
-        dab.done = true
-      }
-    }
-  }
-
-  // Final lock-in at 25.5s: draw 100% crisp full detail SVG buffer and stop rAF loop (0% idle CPU!)
-  if (elapsed >= STAGE3_END + 0.45) {
+  // Final lock-in at 25.95s: draw 100% crisp 61k-path detail SVG buffer and stop rAF loop
+  if (elapsed >= R3_END + 0.45) {
     const out = display.getContext('2d')!
     out.clearRect(0, 0, cw, ch)
     out.drawImage(detailBuf, 0, 0)
@@ -256,27 +289,26 @@ function renderFrame(now: number) {
     return
   }
 
+  let dirty = false
+  if (elapsed >= R1_START) {
+    dirty = updateMaskDabs(roughMask, roughDabs, elapsed, R1_END, R2_START) || dirty
+  }
+  if (elapsed >= R2_START) {
+    dirty = updateMaskDabs(midMask, midDabs, elapsed, R2_END, R3_START) || dirty
+  }
+  if (elapsed >= R3_START) {
+    dirty = updateMaskDabs(detailMask, detailDabs, elapsed, R3_END, R3_END + 1) || dirty
+  }
+
   if (dirty) {
     const out = display.getContext('2d')!
-    const wCtx = workLayer.getContext('2d')!
     out.clearRect(0, 0, cw, ch)
-
-    // Composite Stage 2 masked rough SVG
-    wCtx.globalCompositeOperation = 'source-over'
-    wCtx.clearRect(0, 0, cw, ch)
-    wCtx.drawImage(roughMask, 0, 0, cw, ch)
-    wCtx.globalCompositeOperation = 'source-in'
-    wCtx.drawImage(roughBuf, 0, 0)
-    out.drawImage(workLayer, 0, 0)
-
-    // Composite Stage 3 masked 61,523-path detail SVG
-    if (elapsed >= STAGE3_START) {
-      wCtx.globalCompositeOperation = 'source-over'
-      wCtx.clearRect(0, 0, cw, ch)
-      wCtx.drawImage(detailMask, 0, 0, cw, ch)
-      wCtx.globalCompositeOperation = 'source-in'
-      wCtx.drawImage(detailBuf, 0, 0)
-      out.drawImage(workLayer, 0, 0)
+    compositeLayer(out, workLayer, roughMask, roughBuf, cw, ch)
+    if (elapsed >= R2_START) {
+      compositeLayer(out, workLayer, midMask, midBuf, cw, ch)
+    }
+    if (elapsed >= R3_START) {
+      compositeLayer(out, workLayer, detailMask, detailBuf, cw, ch)
     }
   }
 
@@ -286,8 +318,9 @@ function renderFrame(now: number) {
 function startPaintingLoop() {
   cancelAnimationFrame(rafId)
   paintingFinished = false
-  roughDabs = generateBrushDabs(STAGE2_START, STAGE2_END - STAGE2_START, 22, 12, 1.15, 202701)
-  detailDabs = generateBrushDabs(STAGE3_START, STAGE3_END - STAGE3_START, 30, 16, 1.1, 202702)
+  roughDabs = generateBrushDabs(R1_START, R1_END - R1_START, 18, 10, 1.2, 202701)
+  midDabs = generateBrushDabs(R2_START, R2_END - R2_START, 24, 14, 1.15, 202702)
+  detailDabs = generateBrushDabs(R3_START, R3_END - R3_START, 30, 16, 1.1, 202703)
   initBuffers()
   animStartMs = performance.now()
   rafId = requestAnimationFrame(renderFrame)
@@ -298,9 +331,9 @@ function handleResize() {
 }
 
 watch(
-  () => [props.playing, props.roughImage, props.detailImage] as const,
-  ([isPlaying, rImg, dImg]) => {
-    if (isPlaying && rImg && dImg) {
+  () => [props.playing, props.roughImage, props.midImage, props.detailImage] as const,
+  ([isPlaying, rImg, mImg, dImg]) => {
+    if (isPlaying && rImg && mImg && dImg) {
       startPaintingLoop()
     }
   },
@@ -567,25 +600,25 @@ onBeforeUnmount(() => {
   animation: fade-in 3.0s ease-out 22.5s forwards;
 }
 
-/* ---------- Phase 4 & 5: Typography reveal + 3D backward flip to "你好 世界" ---------- */
+/* ---------- Phase 4 & 5: Typography reveal + 3D backward flip to "你好 世界" (advanced 1s to 29.2s) ---------- */
 .is-playing .title-front {
   animation:
     title-emerge 1.45s cubic-bezier(0.16, 1, 0.3, 1) 25.5s forwards,
-    flip-back-out 0.85s cubic-bezier(0.55, 0.05, 0.68, 0.53) 30.2s forwards;
+    flip-back-out 0.85s cubic-bezier(0.55, 0.05, 0.68, 0.53) 29.2s forwards;
 }
 
 .is-playing .sub-char {
   animation: fade-in 0.38s ease-out var(--cd, 26.6s) forwards;
 }
 
-/* Subtitle vanishes smoothly alongside "2027年 京都" when flipping back */
+/* Subtitle vanishes smoothly alongside "2027年 京都" when flipping back at 29.2s */
 .is-playing .subtitle-row {
-  animation: subtitle-vanish 0.72s cubic-bezier(0.55, 0.05, 0.68, 0.53) 30.2s forwards;
+  animation: subtitle-vanish 0.72s cubic-bezier(0.55, 0.05, 0.68, 0.53) 29.2s forwards;
 }
 
 /* "你好 世界" flips cleanly forward from the back right as "2027年 京都" clears 90deg */
 .is-playing .title-back {
-  animation: flip-front-in 0.95s cubic-bezier(0.22, 1, 0.36, 1) 30.92s forwards;
+  animation: flip-front-in 0.95s cubic-bezier(0.22, 1, 0.36, 1) 29.92s forwards;
 }
 
 /* ---------- Keyframes ---------- */
