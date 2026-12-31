@@ -1,18 +1,38 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { nextTick, onMounted, ref } from 'vue'
 import KyotoTimelapse from './components/KyotoTimelapse.vue'
 
 const playing = ref(false)
+const sketchMarkup = ref('')
+const roughMarkup = ref('')
+const detailMarkup = ref('')
+
+async function loadSvg(url: string): Promise<string> {
+  const res = await fetch(url)
+  if (!res.ok) throw new Error(`Failed to load ${url}: ${res.status}`)
+  return res.text()
+}
 
 onMounted(async () => {
-  // Wait for page load & web fonts to be cached/ready (with a 1.2s fallback timeout)
   const fontsReady =
     document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()
-  const timeout = new Promise((resolve) => setTimeout(resolve, 1200))
+  const fontTimeout = new Promise((resolve) => setTimeout(resolve, 1400))
 
-  await Promise.race([fontsReady, timeout])
+  // Preload & cache all three vector SVG layers and web fonts before starting animation
+  const [sketch, rough, detail] = await Promise.all([
+    loadSvg('/svg/sketch.svg'),
+    loadSvg('/svg/rough.svg'),
+    loadSvg('/svg/detail.svg'),
+    Promise.race([fontsReady, fontTimeout]),
+  ])
 
-  // Wait two animation frames so initial blank paper state is painted cleanly
+  sketchMarkup.value = sketch
+  roughMarkup.value = rough
+  detailMarkup.value = detail
+
+  await nextTick()
+
+  // Wait two frames so the SVG DOM is committed cleanly before launching the 18s timeline
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {
       playing.value = true
@@ -23,7 +43,12 @@ onMounted(async () => {
 
 <template>
   <main class="app-shell">
-    <KyotoTimelapse :playing="playing" />
+    <KyotoTimelapse
+      :playing="playing"
+      :sketch-markup="sketchMarkup"
+      :rough-markup="roughMarkup"
+      :detail-markup="detailMarkup"
+    />
   </main>
 </template>
 

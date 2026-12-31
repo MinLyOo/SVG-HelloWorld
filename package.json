@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "generate:svg": "node scripts/generate-svg-layers.mjs",
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview"
   },
@@ -12,7 +13,9 @@
     "vue": "^3.5.13"
   },
   "devDependencies": {
+    "@neplex/vectorizer": "^0.1.0",
     "@vitejs/plugin-vue": "^5.2.1",
+    "sharp": "^0.35.6",
     "typescript": "^5.7.2",
     "vite": "^6.0.7",
     "vue-tsc": "^2.2.0"
